@@ -3,210 +3,40 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="An offline operating systems lab for exploring threads, race conditions, and mutexes.">
-  <title>Concurrency Lab</title>
-  <style>
-    /* The interface uses system fonts and CSS shapes so the file runs offline. */
-    :root {
-      color-scheme: light;
-      --page: #f5f6fc;
-      --surface: #fff;
-      --ink: #191832;
-      --muted: #5d617a;
-      --line: #e2e4ee;
-      --accent: #5034d9;
-      --accent-dark: #3b24ad;
-      --soft: #efecff;
-      --good: #08734c;
-      --bad: #a83523;
-      --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
-      font-family: "Segoe UI", system-ui, sans-serif;
-      font-size: 100%;
-    }
-    *, *::before, *::after { box-sizing: border-box; }
-    body { margin: 0; background: var(--page); color: var(--ink); }
-    button, input { font: inherit; }
-    button { cursor: pointer; }
-    button:disabled, input:disabled { cursor: default; }
-    :focus-visible { outline: 3px solid #795ffc; outline-offset: 3px; }
-    .wrap { width: min(100% - 3.5rem, 78rem); margin-inline: auto; }
-    .topbar { border-bottom: 1px solid var(--line); background: var(--surface); }
-    .topbar .wrap { min-height: 3.75rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-    .brand { display: flex; align-items: center; gap: .72rem; font-weight: 750; letter-spacing: -.025em; }
-    .brand-mark { display: grid; place-content: center; gap: 3px; width: 2rem; height: 2rem; border-radius: .55rem; background: var(--accent); }
-    .brand-mark i { display: block; width: 13px; height: 2px; border-radius: 1px; background: #fff; }
-    .brand-mark i:nth-child(2) { width: 9px; }
-    .course { color: var(--muted); font-size: .85rem; text-align: right; }
-    .intro { padding-block: 2.15rem 1.75rem; }
-    h1, h2, p { margin: 0; }
-    h1 { font-size: clamp(2.3rem, 5.5vw, 3.8rem); line-height: 1.04; letter-spacing: -.065em; font-weight: 780; }
-    .intro p { margin-top: .7rem; color: var(--muted); line-height: 1.5; }
-    .dashboard { display: grid; grid-template-columns: minmax(16rem, 17.5rem) minmax(0, 1fr); align-items: start; gap: 1.15rem; }
-    .workspace { display: grid; gap: 1rem; min-width: 0; }
-    .card { border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); box-shadow: 0 2px 4px #1d173204; }
-    .controls { padding: 1.15rem; }
-    h2 { font-size: 1.14rem; line-height: 1.3; letter-spacing: -.025em; }
-    .settings { display: grid; gap: 1.15rem; margin-block: 1.35rem 1.15rem; }
-    .setting-label { display: flex; align-items: center; justify-content: space-between; gap: .5rem; color: var(--ink); font-size: .9rem; font-weight: 620; }
-    output { font-family: var(--mono); font-size: .82rem; font-weight: 700; }
-    .setting-label output { min-width: 1.8rem; padding: .15rem .32rem; border-radius: .35rem; background: var(--soft); color: var(--accent-dark); text-align: center; }
-    input[type="range"] { display: block; width: 100%; margin: .55rem 0 .18rem; accent-color: var(--accent); }
-    .range-ends { display: flex; justify-content: space-between; color: var(--muted); font-size: .75rem; }
-    fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-    legend { padding: 0; }
-    .segments { display: grid; grid-template-columns: 1fr 1fr; gap: .2rem; padding: .22rem; margin-top: .5rem; background: #f0f1f8; border-radius: .55rem; }
-    .segments label { position: relative; display: block; text-align: center; }
-    .segments input, .switch input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
-    .segments span { display: block; padding: .47rem .1rem; border: 1px solid transparent; border-radius: .4rem; color: var(--muted); cursor: pointer; white-space: nowrap; font-size: .83rem; font-weight: 650; }
-    .segments input:checked + span { color: var(--accent-dark); background: var(--surface); border-color: #e0dbf9; box-shadow: 0 1px 3px #21174a12; }
-    .segments input:focus-visible + span, .switch input:focus-visible + .switch-track { outline: 3px solid #795ffc; outline-offset: 2px; }
-    .segments input:disabled + span { cursor: default; }
-    .mutex-setting { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-top: .95rem; border-top: 1px solid var(--line); }
-    .mutex-setting small { display: block; margin-top: .25rem; color: var(--muted); font-size: .79rem; }
-    .switch { position: relative; flex: none; }
-    .switch-track { display: block; width: 2.55rem; height: 1.45rem; padding: .18rem; border-radius: 1rem; background: #73768b; cursor: pointer; }
-    .switch-track::after { content: ""; display: block; width: 1.09rem; height: 1.09rem; border-radius: 50%; background: #fff; transition: transform .15s ease; }
-    .switch input:checked + .switch-track { background: var(--accent); }
-    .switch input:checked + .switch-track::after { transform: translateX(1.1rem); }
-    .switch input:disabled + .switch-track { cursor: default; }
-    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; margin-top: 1.25rem; }
-    .button { display: flex; align-items: center; justify-content: center; gap: .48rem; min-height: 2.55rem; border: 1px solid var(--line); border-radius: .53rem; padding: .4rem .45rem; background: #fff; color: var(--ink); font-size: .89rem; font-weight: 680; }
-    .button:hover:enabled { border-color: #bcb1ef; background: #f7f4ff; }
-    .button:disabled { color: #73768a; background: #f7f7fa; }
-    .button.primary { grid-column: 1 / -1; min-height: 2.8rem; border-color: transparent; color: white; background: var(--accent); }
-    .button.primary:hover { background: var(--accent-dark); }
-    .button-symbol { display: inline-flex; align-items: center; justify-content: center; width: 1rem; font-size: 1rem; line-height: 1; }
-    .button-symbol.play::before { content: ""; width: 0; height: 0; border-block: .33rem solid transparent; border-left: .52rem solid currentColor; }
-    .button-symbol.pause::before { content: ""; width: .52rem; height: .68rem; border-inline: .16rem solid currentColor; }
-    .metrics { display: grid; grid-template-columns: 1.13fr 1fr 1fr; gap: .75rem; }
-    .metric { display: grid; align-content: center; gap: .35rem; position: relative; overflow: hidden; min-height: 6.45rem; margin: 0; padding: .8rem 1rem; }
-    .metric dt, .metric dd { position: relative; z-index: 1; margin: 0; }
-    .metric dt { color: var(--muted); font-size: .85rem; font-weight: 640; }
-    .metric dd { font-family: var(--mono); font-size: 2.15rem; line-height: 1.03; font-weight: 740; letter-spacing: -.065em; }
-    .metric.actual { border-color: #4c32d0; background: linear-gradient(125deg, #4c30cd, #6245e8); color: #fff; }
-    .metric.actual dt { color: #f3f0ff; }
-    .metric.actual::after { content: ""; position: absolute; right: -1.6rem; bottom: -4.2rem; width: 10.5rem; height: 10.5rem; border: 1px solid #fff4; border-radius: 50%; box-shadow: 0 0 0 13px #fff1, 0 0 0 26px #fff1; }
-    .metric.loss { border-color: #f0c5bb; background: #fff6f3; color: var(--bad); }
-    .metric.loss dt { color: var(--bad); }
-    .stage, .timeline { overflow: hidden; }
-    .stage { padding: 1rem 1.05rem; }
-    .panel-head { display: flex; align-items: start; justify-content: space-between; gap: .65rem; }
-    .panel-head p { margin-top: .28rem; color: var(--muted); font-size: .84rem; line-height: 1.45; }
-    .run-state { display: inline-flex; align-items: center; gap: .36rem; white-space: nowrap; background: #f0f1f8; color: #53566c; padding: .28rem .54rem; border-radius: .35rem; font-size: .76rem; font-weight: 700; }
-    .run-state::before { content: ""; flex: none; width: .42rem; height: .42rem; border-radius: 50%; background: currentColor; }
-    .run-state[data-state="running"] { background: var(--soft); color: var(--accent-dark); }
-    .run-state[data-state="paused"] { background: #fff4dd; color: #775001; }
-    .run-state[data-state="done"] { background: #e5f7ee; color: var(--good); }
-    .lanes { display: grid; gap: .4rem; margin-block: .90rem .85rem; }
-    .lane { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr) auto; align-items: center; gap: .65rem; min-height: 2.85rem; padding: .38rem .65rem; border: 1px solid #e1def2; border-radius: .58rem; background: #f8f7ff; }
-    .lane-name, .tick { font: 650 .76rem var(--mono); color: var(--muted); white-space: nowrap; }
-    .lane-slot { min-width: 0; display: flex; align-items: center; gap: .6rem; font-size: .83rem; color: var(--muted); }
-    .lane-action { font: 690 .78rem var(--mono); color: var(--ink); overflow-wrap: anywhere; }
-    .chip { display: inline-grid; flex: none; min-width: 2.1rem; min-height: 1.55rem; place-items: center; padding: .12rem .32rem; border-radius: .35rem; background: var(--thread-soft); color: var(--thread); font: 750 .78rem var(--mono); }
-    .workers { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .43rem; }
-    .worker { --fill: 0%; min-width: 0; padding: .45rem .48rem .5rem; border: 1px solid var(--line); border-radius: .5rem; }
-    .worker.active { border-color: var(--thread); background: var(--thread-soft); }
-    .worker-top { display: flex; align-items: center; justify-content: space-between; gap: .25rem; }
-    .worker-count { color: var(--muted); font: 650 .73rem var(--mono); white-space: nowrap; }
-    .worker-state { margin-top: .25rem; color: var(--muted); font-size: .77rem; }
-    .worker-progress { height: .2rem; border-radius: 1rem; background: #e9e7f2; margin-top: .42rem; }
-    .worker-progress::before { content: ""; display: block; width: var(--fill); height: 100%; border-radius: inherit; background: var(--thread); transition: width .16s ease; }
-    .stage-foot { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; margin-top: .8rem; }
-    .lock-state { color: var(--muted); font-size: .82rem; }
-    .lock-state.held { color: var(--accent-dark); font-weight: 700; }
-    .result { font-size: .85rem; font-weight: 700; }
-    .result.good { color: var(--good); }
-    .result.bad { color: var(--bad); }
-    .result:empty { display: none; }
-    .timeline .panel-head { align-items: center; padding: .85rem 1.05rem; }
-    .event-count { font: 650 .75rem var(--mono); color: var(--muted); white-space: nowrap; }
-    .timeline-scroll { height: 15.4rem; overflow: auto; border-top: 1px solid var(--line); scrollbar-color: #c4bedf #f5f4fa; }
-    .timeline-scroll:focus-visible { outline-offset: -3px; }
-    table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; text-align: left; font-size: .84rem; }
-    .tick-col { width: 4.4rem; }
-    .thread-col { width: 5.4rem; }
-    .step-col { width: 8.2rem; }
-    th, td { padding: .28rem .5rem; border-bottom: 1px solid #eeeef5; vertical-align: middle; }
-    th:first-child, td:first-child { padding-left: 1.05rem; }
-    th:last-child, td:last-child { padding-right: 1.05rem; }
-    th { position: sticky; top: 0; z-index: 2; background: #f5f5fb; color: var(--muted); font: 700 .71rem var(--mono); letter-spacing: .035em; text-transform: uppercase; }
-    td:first-child { color: var(--muted); font: .76rem var(--mono); }
-    .event-step { font: 700 .76rem var(--mono); color: var(--accent-dark); white-space: nowrap; }
-    .event-lock { color: var(--muted); }
-    .collision td { background: #fff4ed; color: #8d321e; }
-    .empty td:first-child { height: 13.7rem; padding: 1rem; border-bottom: 0; text-align: center; font: .86rem "Segoe UI", system-ui, sans-serif; color: var(--muted); }
-    .guide { margin-block: 1rem 2rem; padding: .85rem 1.05rem; }
-    .guide summary { cursor: pointer; font-size: .92rem; font-weight: 700; }
-    .guide p { max-width: 78ch; margin-top: .58rem; color: var(--muted); font-size: .9rem; line-height: 1.55; }
-    .guide code { font-family: var(--mono); color: var(--ink); }
-    @media (max-width: 53rem) {
-      .wrap { width: calc(100% - 2rem); }
-      .dashboard { grid-template-columns: minmax(13rem, 14.5rem) minmax(0, 1fr); gap: .75rem; }
-      .controls { padding: .92rem; }
-    }
-    @media (max-width: 43rem) {
-      .dashboard { grid-template-columns: minmax(0, 1fr); }
-      .intro { padding-block: 1.6rem 1.15rem; }
-      .settings { grid-template-columns: 1fr 1fr; align-items: center; column-gap: 1rem; }
-      .mutex-setting { grid-column: 1 / -1; }
-      .actions { grid-template-columns: 2fr 1fr 1fr; }
-      .button.primary { grid-column: auto; }
-    }
-    @media (max-width: 28rem) {
-      .wrap { width: calc(100% - 1.25rem); }
-      .course { font-size: .72rem; }
-      .settings { gap: .85rem .75rem; }
-      .metrics { gap: .35rem; }
-      .metric { padding-inline: .42rem; min-height: 5.3rem; }
-      .metric dt { font-size: .75rem; }
-      .metric dd { font-size: 1.75rem; }
-      .lane { grid-template-columns: 3.1rem minmax(0, 1fr) auto; gap: .35rem; padding-inline: .35rem; }
-      .lane-slot { gap: .35rem; }
-      .stage, .timeline .panel-head { padding-inline: .73rem; }
-      th, td { padding-inline: .28rem; }
-      .tick-col { width: 2.6rem; }
-      .thread-col { width: 3.35rem; }
-      .step-col { width: 5.35rem; }
-      th:first-child, td:first-child { padding-left: .65rem; }
-      th:last-child, td:last-child { padding-right: .65rem; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after { transition: none !important; }
-    }
-  </style>
+  <meta name="description" content="Run a factory-floor simulation of threads, race conditions, and mutexes.">
+  <title>Counter Factory · Concurrency Lab</title>
+  <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <header class="topbar">
+  <header class="bar">
     <div class="wrap">
-      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>ThreadLab</div>
+      <div class="brand"><span class="brand-icon" aria-hidden="true"></span> Concurrency Lab</div>
       <div class="course">CS3608 · Operating Systems</div>
     </div>
   </header>
-
   <main class="wrap">
     <div class="intro">
-      <h1>Concurrency Lab</h1>
-      <p>Trace how threads update a shared counter, with and without a mutex.</p>
+      <h1>Counter Factory</h1>
+      <p>Send robot workers down the CPU tracks and see what happens when they share one counter.</p>
     </div>
-
-    <div class="dashboard">
-      <section class="card controls" aria-labelledby="controls-title">
-        <h2 id="controls-title">Simulation controls</h2>
+    <div class="layout">
+      <section class="panel controls" aria-labelledby="controls-title">
+        <h2 id="controls-title">Run controls</h2>
         <div class="settings">
           <div>
             <div class="setting-label"><label for="threads">Threads</label><output id="threads-value" for="threads">2</output></div>
             <input id="threads" type="range" min="1" max="8" value="2">
-            <div class="range-ends" aria-hidden="true"><span>1</span><span>8</span></div>
+            <div class="ends" aria-hidden="true"><span>1</span><span>8</span></div>
           </div>
           <div>
             <div class="setting-label"><label for="operations">Operations per thread</label><output id="operations-value" for="operations">3</output></div>
             <input id="operations" type="range" min="1" max="10" value="3">
-            <div class="range-ends" aria-hidden="true"><span>1</span><span>10</span></div>
+            <div class="ends" aria-hidden="true"><span>1</span><span>10</span></div>
           </div>
           <div>
             <div class="setting-label"><label for="speed">Speed</label><output id="speed-value" for="speed">1×</output></div>
             <input id="speed" type="range" min="0" max="6" value="3" aria-valuetext="1 times speed">
-            <div class="range-ends" aria-hidden="true"><span>Slow</span><span>Fast</span></div>
+            <div class="ends" aria-hidden="true"><span>Slow</span><span>Fast</span></div>
           </div>
           <fieldset>
             <legend class="setting-label">CPU mode</legend>
@@ -215,440 +45,75 @@
               <label><input type="radio" name="cpu-mode" value="2"><span>Multi-core</span></label>
             </div>
           </fieldset>
-          <div class="mutex-setting">
-            <div>
-              <label class="setting-label" for="mutex">Use mutex</label>
-              <small id="mutex-setting">Off · updates can overlap</small>
-            </div>
-            <label class="switch"><input id="mutex" type="checkbox" role="switch" aria-describedby="mutex-setting"><span class="switch-track" aria-hidden="true"></span></label>
+          <div class="switch-control">
+            <div><label id="mutex-label" class="setting-label" for="mutex">Use mutex</label><p id="mutex-description">Allow overlapping updates</p></div>
+            <label class="switch"><input id="mutex" type="checkbox" role="switch" aria-labelledby="mutex-label" aria-describedby="mutex-description"><span class="switch-track" aria-hidden="true"></span></label>
+          </div>
+          <div class="switch-control sound-control">
+            <label id="sound-label" class="setting-label" for="sound-effects">Sound effects</label>
+            <label class="switch"><input id="sound-effects" type="checkbox" role="switch" aria-labelledby="sound-label" checked><span class="switch-track" aria-hidden="true"></span></label>
           </div>
         </div>
         <div class="actions">
-          <button type="button" id="run" class="button primary"><span id="run-icon" class="button-symbol play" aria-hidden="true"></span><span id="run-text">Start</span></button>
+          <button type="button" id="run" class="button main"><span id="run-icon" class="button-symbol play" aria-hidden="true"></span><span id="run-text">Start</span></button>
           <button type="button" id="step" class="button"><span class="button-symbol" aria-hidden="true">▸│</span>Step</button>
           <button type="button" id="reset" class="button"><span class="button-symbol" aria-hidden="true">↻</span>Reset</button>
         </div>
+        <p class="control-hint">Use Step to move the factory through one tick at a time.</p>
       </section>
 
       <div class="workspace">
-        <section class="metrics" aria-label="Counter results">
-          <dl class="card metric actual"><dt>Shared counter</dt><dd id="counter">0</dd></dl>
-          <dl class="card metric"><dt>Expected final</dt><dd id="expected">6</dd></dl>
-          <dl class="card metric" id="loss-card"><dt>Lost updates</dt><dd id="lost">0</dd></dl>
-        </section>
-
-        <section class="card stage" aria-labelledby="stage-title">
+        <section class="panel" aria-labelledby="floor-title">
           <div class="panel-head">
-            <div>
-              <h2 id="stage-title">CPU lanes</h2>
-              <p id="mode-hint">One thread runs per tick. Threads take turns.</p>
+            <div><h2 id="floor-title">Factory floor</h2><p id="mode-hint">One CPU track · workers take turns</p></div>
+            <span id="run-state" class="run-state" data-state="idle">Ready</span>
+          </div>
+          <div id="floor" class="floor">
+            <canvas id="factory" aria-hidden="true"></canvas>
+            <div class="terminal clock"><small>SIMULATION</small><strong id="tick-label">Tick 00</strong></div>
+            <div id="register" class="machine">
+              <h3>Shared register</h3>
+              <div id="register-glass" class="glass"><span id="counter" class="digit">00</span></div>
+              <span id="register-note" class="register-note">Waiting for a write</span>
             </div>
-            <span class="run-state" id="run-state" data-state="idle">Ready</span>
+            <div id="gate" class="terminal gate" data-lock="off"><small>MUTEX GATE</small><strong id="lock-state">Off</strong></div>
+            <div id="warning" class="warning" hidden><span class="warning-icon" aria-hidden="true">!</span> Lost update</div>
+            <span class="impact" aria-hidden="true"></span><span class="impact" aria-hidden="true"></span>
           </div>
-          <div id="lanes" class="lanes"></div>
-          <div id="workers" class="workers" aria-label="Thread progress"></div>
-          <div class="stage-foot">
-            <span id="lock-state" class="lock-state">Mutex off</span>
-            <p id="result" class="result" role="status"></p>
-          </div>
+          <dl class="meters" aria-label="Counter results">
+            <div class="meter"><dt>Expected final</dt><dd id="expected">06</dd></div>
+            <div class="meter"><dt>Writes completed</dt><dd id="writes">00 / 06</dd></div>
+            <div id="loss-meter" class="meter"><dt>Lost updates</dt><dd id="lost">00</dd></div>
+          </dl>
+          <p id="result" class="result" role="status"></p>
         </section>
 
-        <section class="card timeline" aria-labelledby="timeline-title">
+        <section class="panel timeline" aria-labelledby="timeline-title">
           <div class="panel-head">
-            <div><h2 id="timeline-title">Execution timeline</h2><p>Writes based on stale reads are highlighted.</p></div>
-            <span id="event-count" class="event-count">0 events</span>
+            <div><h2 id="timeline-title">Event conveyor</h2><p>Stacked events share a tick. Red marks a stale write.</p></div>
+            <ul class="legend" aria-label="Event symbols">
+              <li class="read"><span class="glyph" aria-hidden="true">R</span> Read</li>
+              <li class="increment"><span class="glyph" aria-hidden="true">+1</span> Increment</li>
+              <li class="write"><span class="glyph" aria-hidden="true">W</span> Write</li>
+            </ul>
           </div>
-          <div id="timeline-scroll" class="timeline-scroll" tabindex="0" role="region" aria-label="Scrollable execution timeline">
-            <table aria-label="Thread events">
-              <colgroup><col class="tick-col"><col class="thread-col"><col class="step-col"><col></colgroup>
-              <thead><tr><th scope="col">Tick</th><th scope="col">Thread</th><th scope="col">Step</th><th scope="col">Details</th></tr></thead>
-              <tbody id="event-rows"></tbody>
-            </table>
+          <div id="tape" class="tape" tabindex="0" role="region" aria-label="Scrollable timeline of factory events">
+            <div id="tape-inner" class="tape-inner"><p class="tape-empty">Start the factory or select Step to add events.</p></div>
           </div>
+          <p id="trace" class="trace">Select an event bubble to inspect its values and CPU track.</p>
         </section>
       </div>
     </div>
 
-    <details class="card guide">
-      <summary>How the simulation works</summary>
-      <p>Each operation has three steps. <strong>READ</strong> copies the shared counter into a thread’s local value. <strong>INCREMENT</strong> adds one to that copy. <strong>WRITE</strong> stores the copy in the shared counter.</p>
-      <p>With the mutex off, try two threads and one operation each. Both read <code>0</code>. Both compute <code>1</code>. The second write overwrites <code>1</code> with <code>1</code>, so the final counter is <code>1</code> when it should be <code>2</code>. With one thread there’s no competing update.</p>
-      <p>With the mutex on, a thread acquires it before reading and releases it after writing. The next thread then reads the updated counter.</p>
-      <p>These are simulated CPU lanes driven by JavaScript timers. Single core runs up to one thread step per tick. Multi-core models two steps in the same tick. Same-tick reads see the starting counter and writes commit in lane order. Since every thread needs the same mutex, a second core can be idle while one holds it.</p>
+    <details class="panel guide">
+      <summary>How the factory maps to real threads</summary>
+      <p>At <strong>Read</strong>, a worker copies the register. At <strong>Increment</strong>, it adds one to its private copy. At <strong>Write</strong>, it stores that copy back in the register.</p>
+      <p>Try two workers and one operation each. With the mutex off, both read 0 and write 1. The second write overwrites 1 with 1, so one update is lost. One worker has no competing update.</p>
+      <p>With the mutex on, a worker holds the gate from Read through Write. The next worker waits, reads the new value, and makes its own update.</p>
+      <p>The tracks model CPUs in JavaScript. On two tracks, reads at the same tick see the starting register value, and writes commit in track order.</p>
     </details>
   </main>
 
-  <script>
-    "use strict";
-
-    // Convert form controls to a run configuration. Threads, operations, and
-    // CPU/mutex settings are fixed for that run. Speed only controls playback.
-    const byId = (id) => document.getElementById(id);
-    const threadInput = byId("threads");
-    const operationsInput = byId("operations");
-    const speedInput = byId("speed");
-    const mutexInput = byId("mutex");
-    const cpuInputs = [...document.querySelectorAll('[name="cpu-mode"]')];
-    const setupInputs = [threadInput, operationsInput, mutexInput, ...cpuInputs];
-    const lanes = byId("lanes");
-    const workers = byId("workers");
-    const eventRows = byId("event-rows");
-    const timelineScroll = byId("timeline-scroll");
-    const speedOptions = [0.25, 0.5, 0.75, 1, 1.5, 2, 4];
-    const baseDelay = 420;
-    const threadColors = [
-      ["#5034b8", "#eeebff"], ["#006b68", "#e1f7f3"],
-      ["#9e3926", "#ffede7"], ["#2156a7", "#e8f0ff"],
-      ["#8b2e67", "#fae8f3"], ["#59641a", "#eef2d8"],
-      ["#785002", "#fff2ce"], ["#365776", "#e7f2f9"]
-    ];
-
-    let simulation;
-    let playback = "idle";
-    let timerId = null;
-    let laneViews = [];
-    let workerViews = [];
-    let eventCount = 0;
-
-    function readSettings() {
-      return {
-        threadCount: Number(threadInput.value),
-        operations: Number(operationsInput.value),
-        cores: Number(cpuInputs.find((input) => input.checked).value),
-        useMutex: mutexInput.checked
-      };
-    }
-
-    // The simulation data is independent of the page. A thread keeps its own
-    // copy of the counter between READ and WRITE, even while it is off the CPU.
-    function createSimulation(config) {
-      return {
-        config,
-        counter: 0,
-        tick: 0,
-        totalWrites: 0,
-        expected: config.threadCount * config.operations,
-        cursor: 0,
-        mutexOwner: null,
-        threads: Array.from({ length: config.threadCount }, (_, index) => ({
-          id: index + 1,
-          phase: "READ",
-          readValue: null,
-          local: null,
-          completed: 0
-        }))
-      };
-    }
-
-    function chooseThreads(state) {
-      const { config, threads } = state;
-      const assignments = Array(config.cores).fill(null);
-      if (config.useMutex && state.mutexOwner) {
-        // Keep the owner on its core until it finishes the critical section.
-        assignments[(state.mutexOwner.id - 1) % config.cores] = state.mutexOwner;
-        return assignments;
-      }
-
-      // Walk the runnable threads in round-robin order once per tick. With
-      // the mutex on, only the first eligible thread can enter. With it off,
-      // scheduling at the phase level lets multiple threads read before a write.
-      let assigned = 0;
-      const limit = config.useMutex ? 1 : config.cores;
-      for (let scanned = 0; scanned < threads.length && assigned < limit; scanned += 1) {
-        const thread = threads[state.cursor];
-        state.cursor = (state.cursor + 1) % threads.length;
-        if (thread.completed === config.operations) continue;
-        const lane = config.useMutex ? (thread.id - 1) % config.cores : assigned;
-        assignments[lane] = thread;
-        assigned += 1;
-      }
-      return assignments;
-    }
-
-    function advanceSimulation(state) {
-      const assignments = chooseThreads(state);
-      const counterAtStart = state.counter;
-      const events = [];
-      state.tick += 1;
-
-      // A tick can contain one phase per busy lane. Reads on both lanes see
-      // the counter at the start of the tick. Writes commit in lane order.
-      // Every value shown in the log comes from these same state transitions.
-      const laneEvents = assignments.map((thread) => {
-        if (!thread) return null;
-        const action = thread.phase;
-        let detail;
-        let stale = false;
-
-        if (action === "READ") {
-          if (state.config.useMutex) {
-            state.mutexOwner = thread;
-            events.push({ thread, action: "ACQUIRE", detail: "Mutex acquired" });
-          }
-          thread.readValue = counterAtStart;
-          thread.local = counterAtStart;
-          thread.phase = "INCREMENT";
-          detail = `Copied shared ${thread.local} to local`;
-        } else if (action === "INCREMENT") {
-          const previous = thread.local;
-          thread.local += 1;
-          thread.phase = "WRITE";
-          detail = `Local ${previous} → ${thread.local}`;
-        } else {
-          const previous = state.counter;
-          // Another thread may have changed the shared value since this read.
-          // We still write the cached result to demonstrate a real lost update.
-          stale = thread.readValue !== previous;
-          state.counter = thread.local;
-          state.totalWrites += 1;
-          thread.completed += 1;
-          thread.phase = "READ";
-          detail = `Shared ${previous} → ${state.counter}`;
-          if (stale) detail += ` · stale read of ${thread.readValue}`;
-        }
-
-        const event = { thread, action, detail, stale };
-        events.push(event);
-        if (action === "WRITE" && state.config.useMutex) {
-          state.mutexOwner = null;
-          events.push({ thread, action: "RELEASE", detail: "Mutex released" });
-        }
-        return event;
-      });
-      return { laneEvents, events };
-    }
-
-    // View helpers. Thread colors follow the same thread through the CPU lane,
-    // progress card, and timeline. Text also conveys all colors and states.
-    function element(tag, className, value = "") {
-      const node = document.createElement(tag);
-      if (className) node.className = className;
-      node.textContent = value;
-      return node;
-    }
-
-    function setThreadColor(node, thread) {
-      const [color, background] = threadColors[thread.id - 1];
-      node.style.setProperty("--thread", color);
-      node.style.setProperty("--thread-soft", background);
-    }
-
-    function threadChip(thread) {
-      const chip = element("span", "chip", `T${thread.id}`);
-      setThreadColor(chip, thread);
-      return chip;
-    }
-
-    function buildSimulationView() {
-      const { config, threads } = simulation;
-      laneViews = Array.from({ length: config.cores }, (_, index) => {
-        const lane = element("div", "lane");
-        const slot = element("span", "lane-slot");
-        const tick = element("span", "tick");
-        lane.append(element("span", "lane-name", `CPU ${index + 1}`), slot, tick);
-        return { lane, slot, tick };
-      });
-      lanes.replaceChildren(...laneViews.map(({ lane }) => lane));
-
-      workerViews = threads.map((thread) => {
-        const card = element("div", "worker");
-        const top = element("div", "worker-top");
-        const count = element("span", "worker-count");
-        const status = element("div", "worker-state");
-        const progress = element("div", "worker-progress");
-        progress.setAttribute("aria-hidden", "true");
-        setThreadColor(card, thread);
-        top.append(threadChip(thread), count);
-        card.append(top, status, progress);
-        return { card, count, status };
-      });
-      workers.replaceChildren(...workerViews.map(({ card }) => card));
-
-      byId("threads-value").value = config.threadCount;
-      byId("operations-value").value = config.operations;
-      byId("expected").textContent = simulation.expected;
-      byId("mode-hint").textContent = config.cores === 1
-        ? "One thread runs per tick. Threads take turns."
-        : "Two cores can run thread steps in the same tick.";
-      byId("mutex-setting").textContent = config.useMutex
-        ? "On · one update at a time"
-        : "Off · updates can overlap";
-    }
-
-    function renderSimulation(laneEvents = []) {
-      const { config, threads, mutexOwner, tick, counter, totalWrites } = simulation;
-      laneViews.forEach((view, index) => {
-        const event = laneEvents[index];
-        view.tick.textContent = `Tick ${tick}`;
-        if (event) {
-          view.slot.replaceChildren(threadChip(event.thread), element("span", "lane-action", event.action));
-        } else {
-          const idleText = tick ? "Idle" : "Waiting to start";
-          view.slot.textContent = idleText;
-        }
-      });
-
-      threads.forEach((thread, index) => {
-        const { card, count, status } = workerViews[index];
-        const active = laneEvents.some((event) => event?.thread === thread);
-        card.classList.toggle("active", active);
-        card.style.setProperty("--fill", `${thread.completed / config.operations * 100}%`);
-        count.textContent = `${thread.completed} / ${config.operations}`;
-
-        if (thread.completed === config.operations) {
-          status.textContent = "Finished";
-        } else if (mutexOwner && mutexOwner !== thread) {
-          status.textContent = "Waiting for mutex";
-        } else if (thread.phase === "READ") {
-          status.textContent = "Ready to read";
-        } else {
-          status.textContent = `Local copy ${thread.local}`;
-        }
-      });
-
-      // Every completed WRITE is meant to add one. Subtract the true shared
-      // counter from completed writes to show increments that didn't stick.
-      const lost = totalWrites - counter;
-      byId("counter").textContent = counter;
-      byId("lost").textContent = lost;
-      byId("loss-card").classList.toggle("loss", lost > 0);
-
-      const lock = byId("lock-state");
-      lock.classList.toggle("held", Boolean(mutexOwner));
-      if (mutexOwner) {
-        lock.textContent = `Mutex held by T${mutexOwner.id}`;
-      } else {
-        lock.textContent = config.useMutex ? "Mutex available" : "Mutex off";
-      }
-    }
-
-    function clearTimeline() {
-      eventCount = 0;
-      const row = element("tr", "empty");
-      const cell = element("td", "", "Start the run or select Step to trace one tick at a time.");
-      cell.colSpan = 4;
-      row.append(cell);
-      eventRows.replaceChildren(row);
-      timelineScroll.scrollTop = 0;
-      byId("event-count").textContent = "0 events";
-    }
-
-    function appendEvents(events) {
-      const { scrollHeight, scrollTop, clientHeight } = timelineScroll;
-      const followLatest = scrollHeight - scrollTop - clientHeight < 8;
-      if (eventCount === 0) eventRows.replaceChildren();
-      const batch = document.createDocumentFragment();
-
-      for (const event of events) {
-        const row = element("tr", event.stale ? "collision" : "");
-        const threadCell = element("td");
-        const lockEvent = event.action === "ACQUIRE" || event.action === "RELEASE";
-        threadCell.append(threadChip(event.thread));
-        row.append(
-          element("td", "", simulation.tick),
-          threadCell,
-          element("td", lockEvent ? "event-step event-lock" : "event-step", event.action),
-          element("td", "", event.detail)
-        );
-        batch.append(row);
-      }
-      eventRows.append(batch);
-      eventCount += events.length;
-      byId("event-count").textContent = `${eventCount} ${eventCount === 1 ? "event" : "events"}`;
-      if (followLatest) timelineScroll.scrollTop = timelineScroll.scrollHeight;
-    }
-
-    // Playback owns the single timeout. A pause, reset, or speed change clears
-    // it first so there are no stray callbacks or duplicate ticks.
-    const playbackLabels = { idle: "Ready", running: "Running", paused: "Paused", done: "Complete" };
-    const runLabels = { idle: "Start", running: "Pause", paused: "Resume", done: "Run again" };
-
-    function setPlayback(next) {
-      playback = next;
-      const stateLabel = byId("run-state");
-      stateLabel.textContent = playbackLabels[next];
-      stateLabel.dataset.state = next;
-      byId("run-text").textContent = runLabels[next];
-      byId("run-icon").className = `button-symbol ${next === "running" ? "pause" : "play"}`;
-      byId("step").disabled = next === "running" || next === "done";
-      byId("reset").disabled = next === "idle";
-      setupInputs.forEach((input) => { input.disabled = next === "running" || next === "paused"; });
-    }
-
-    function cancelTick() {
-      clearTimeout(timerId);
-      timerId = null;
-    }
-
-    function resetSimulation() {
-      cancelTick();
-      simulation = createSimulation(readSettings());
-      byId("result").className = "result";
-      byId("result").textContent = "";
-      clearTimeline();
-      setPlayback("idle");
-      buildSimulationView();
-      renderSimulation();
-    }
-
-    function runOneTick() {
-      const { laneEvents, events } = advanceSimulation(simulation);
-      appendEvents(events);
-      renderSimulation(laneEvents);
-
-      if (simulation.totalWrites === simulation.expected) {
-        setPlayback("done");
-        const { counter, expected } = simulation;
-        const matches = counter === expected;
-        const result = byId("result");
-        result.className = `result ${matches ? "good" : "bad"}`;
-        result.textContent = matches
-          ? `Correct result · ${counter} of ${expected}`
-          : `Race detected · ${counter} of ${expected}`;
-      }
-    }
-
-    function scheduleTick() {
-      const speed = speedOptions[Number(speedInput.value)];
-      timerId = setTimeout(() => {
-        timerId = null;
-        runOneTick();
-        if (playback === "running") scheduleTick();
-      }, baseDelay / speed);
-    }
-
-    byId("run").addEventListener("click", () => {
-      if (playback === "running") {
-        cancelTick();
-        setPlayback("paused");
-        return;
-      }
-      if (playback === "done") resetSimulation();
-      setPlayback("running");
-      scheduleTick();
-    });
-
-    byId("step").addEventListener("click", () => {
-      setPlayback("paused");
-      runOneTick();
-    });
-
-    byId("reset").addEventListener("click", () => {
-      resetSimulation();
-      byId("run").focus();
-    });
-    setupInputs.forEach((input) => input.addEventListener("input", resetSimulation));
-    speedInput.addEventListener("input", () => {
-      const speed = speedOptions[Number(speedInput.value)];
-      byId("speed-value").value = `${speed}×`;
-      speedInput.setAttribute("aria-valuetext", `${speed} times speed`);
-      if (playback === "running") {
-        cancelTick();
-        scheduleTick();
-      }
-    });
-
-    resetSimulation();
-  </script>
+  <script src="./simulation.js"></script>
 </body>
 </html>
