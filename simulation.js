@@ -7,14 +7,16 @@ const speedInput = byId("speed");
 const mutexInput = byId("mutex");
 const cpuInputs = [...document.querySelectorAll('[name="cpu-mode"]')];
 const setupInputs = [threadInput, operationsInput, mutexInput, ...cpuInputs];
+const demoButtons = [...document.querySelectorAll("[data-demo]")];
 const speeds = [.25, .5, .75, 1, 1.5, 2, 4];
 const tickDuration = 760;
+const laneSpacing = 58;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const stackedLayout = matchMedia("(max-width: 46rem)");
 const colors = ["#3EE6C4", "#c5afff", "#FF5FD2", "#99d7ff", "#ffabbb", "#d2e899", "#d5dbff", "#ffcc9e"];
 const phases = ["READ", "INCREMENT", "WRITE"];
 const phaseColors = { READ: "#a7d9ff", INCREMENT: "#c8baff", WRITE: "#3EE6C4" };
-const symbols = { READ: "R", INCREMENT: "+1", WRITE: "W" };
+const symbols = { READ: "R", INCREMENT: "+1", WRITE: "W", ACQUIRE: "A", WAIT: "…", RELEASE: "U" };
 const twoDigits = (number) => String(number).padStart(2, "0");
 const workerName = (thread) => `T${thread.id}`;
 
@@ -22,68 +24,73 @@ function readSettings() {
   return {
     threadCount: Number(threadInput.value),
     operations: Number(operationsInput.value),
-    cores: Number(cpuInputs.find((input) => input.checked).value),
+    multiCore: cpuInputs.find((input) => input.checked).value === "multi",
     useMutex: mutexInput.checked
   };
 }
 
 // The state below is the simulation. The factory drawing and event bubbles
 // show its results. They never choose, randomize, or correct the counter.
-function createSimulation(config) {
+function createSimulation(settings) {
+  const config = { ...settings, cores: settings.multiCore ? settings.threadCount : 1 };
   return {
     config, counter: 0, tick: 0, totalWrites: 0, cursor: 0,
     expected: config.threadCount * config.operations,
     mutexOwner: null,
+    waitQueue: [],
     threads: Array.from({ length: config.threadCount }, (_, index) => ({
-      id: index + 1, phase: "READ", readValue: null, local: null, completed: 0
+      id: index + 1, phase: config.useMutex ? "ACQUIRE" : "READ", readValue: null, local: null, completed: 0
     }))
   };
 }
 
 function chooseThreads(state) {
   const { config, threads } = state;
-  const assignments = Array(config.cores).fill(null);
-  if (state.mutexOwner) {
-    // The owner keeps the gate across all three steps of its operation.
-    assignments[(state.mutexOwner.id - 1) % config.cores] = state.mutexOwner;
-    return assignments;
+  // A blocked worker becomes runnable when the mutex is free. The model
+  // serves these workers in arrival order on their own CPU in Multi-core.
+  const firstWaiter = state.mutexOwner ? null : state.waitQueue[0];
+  if (config.multiCore) {
+    return threads.map((thread) => {
+      if (firstWaiter) return thread === firstWaiter ? thread : null;
+      return thread.phase === "DONE" || state.waitQueue.includes(thread) ? null : thread;
+    });
   }
 
-  // Round-robin schedules each runnable worker for one phase at a time.
-  // With the gate off, other workers can READ before the first one WRITEs.
-  const limit = config.useMutex ? 1 : config.cores;
-  let assigned = 0;
-  for (let scanned = 0; scanned < threads.length && assigned < limit; scanned += 1) {
+  if (firstWaiter) return [firstWaiter];
+  for (let scanned = 0; scanned < threads.length; scanned += 1) {
     const thread = threads[state.cursor];
     state.cursor = (state.cursor + 1) % threads.length;
-    if (thread.completed === config.operations) continue;
-    const lane = config.useMutex ? (thread.id - 1) % config.cores : assigned;
-    assignments[lane] = thread;
-    assigned += 1;
+    if (thread.phase === "DONE" || state.waitQueue.includes(thread)) continue;
+    return [thread];
   }
-  return assignments;
+  return [null];
 }
 
 function advanceSimulation(state, assignments = chooseThreads(state)) {
   const counterAtStart = state.counter;
   state.tick += 1;
 
-  // A multi-core tick shares a starting snapshot for reads. Writes commit
-  // in lane order so the visual trace is reproducible, including ties.
+  // In the race demo, same-tick reads share a snapshot. In the protected
+  // demo, only the owner can read the counter or use the critical section.
   return assignments.flatMap((thread, lane) => {
     if (!thread) return [];
     const action = thread.phase;
     const event = { thread, lane, action, tick: state.tick, stale: false, before: null, after: null, detail: "" };
-    if (action === "READ") {
-      if (state.config.useMutex) state.mutexOwner = thread;
-      thread.readValue = counterAtStart;
-      thread.local = counterAtStart;
+    if (action === "ACQUIRE") {
+      acquire(state, thread, event);
+    } else if (action === "RELEASE") {
+      release(state, thread, event);
+    } else if (action === "READ") {
+      thread.readValue = state.config.useMutex ? state.counter : counterAtStart;
+      thread.local = thread.readValue;
       thread.phase = "INCREMENT";
-      event.detail = `Copied ${thread.local} from the register${state.config.useMutex ? " after acquiring the mutex" : ""}.`;
+      event.after = thread.local;
+      event.detail = `Copied ${thread.local} from the register.`;
     } else if (action === "INCREMENT") {
       const before = thread.local;
       thread.local += 1;
       thread.phase = "WRITE";
+      event.after = thread.local;
       event.detail = `Private copy ${before} → ${thread.local}.`;
     } else {
       event.before = state.counter;
@@ -92,16 +99,53 @@ function advanceSimulation(state, assignments = chooseThreads(state)) {
       state.counter = thread.local;
       state.totalWrites += 1;
       thread.completed += 1;
-      thread.phase = "READ";
+      thread.phase = state.config.useMutex ? "RELEASE" : thread.completed === state.config.operations ? "DONE" : "READ";
       event.detail = `Register ${event.before} → ${event.after}.`;
       if (event.stale) event.detail += ` Stale read of ${thread.readValue} caused a lost update.`;
-      if (state.config.useMutex) {
-        state.mutexOwner = null;
-        event.detail += " Mutex released.";
-      }
     }
     return [event];
   });
+}
+
+// A waiting worker stays on acquire until it owns the mutex. Its program
+// advances to Read only after ownership has been granted.
+function acquire(state, thread, event) {
+  event.call = "acquire()";
+  event.lockWasHeld = Boolean(state.mutexOwner);
+  const nextWaiter = state.waitQueue[0];
+  if (state.mutexOwner || (nextWaiter && nextWaiter !== thread)) {
+    state.waitQueue.push(thread);
+    event.action = "WAIT";
+    event.result = "Blocked";
+    event.detail = state.mutexOwner
+      ? `${workerName(state.mutexOwner)} owns the mutex. This call waits until ${workerName(thread)} can acquire it.`
+      : `${workerName(nextWaiter)} is next in the queue. ${workerName(thread)} waits for its turn.`;
+    return;
+  }
+
+  const wasBlocked = state.waitQueue[0] === thread;
+  if (wasBlocked) state.waitQueue.shift();
+  state.mutexOwner = thread;
+  thread.phase = "READ";
+  thread.local = null;
+  event.result = "Acquired";
+  event.detail = wasBlocked
+    ? `The waiting call returned. ${workerName(thread)} now owns the mutex and can read.`
+    : `${workerName(thread)} acquired the mutex and can enter the critical section.`;
+}
+
+function release(state, thread, event) {
+  state.mutexOwner = null;
+  thread.phase = thread.completed === state.config.operations ? "DONE" : "ACQUIRE";
+  event.call = "release()";
+  event.result = "Released";
+  event.detail = state.waitQueue.length
+    ? `Released the mutex. ${workerName(state.waitQueue[0])} can now acquire it.`
+    : "Released the mutex. It is now available.";
+}
+
+function runFinished(state) {
+  return state.totalWrites === state.expected && !state.mutexOwner;
 }
 
 function element(tag, className, value = "") {
@@ -114,7 +158,11 @@ function element(tag, className, value = "") {
 // The event conveyor creates one column per simulated tick, with one
 // inspectable bubble for each CPU that performed a step in that tick.
 function describeEvent(event) {
-  return `Tick ${event.tick} · CPU ${event.lane + 1} · ${workerName(event.thread)} · ${event.action} · ${event.detail}`;
+  return `Tick ${event.tick} · CPU ${event.lane + 1} · ${workerName(event.thread)} · ${eventAction(event)} · ${event.detail}`;
+}
+
+function eventAction(event) {
+  return event.call ? `${event.call} → ${event.result}` : event.action;
 }
 
 let selectedBubble = null;
@@ -179,7 +227,7 @@ const floor = byId("floor");
 const register = byId("register");
 const glass = byId("register-glass");
 const warning = byId("warning");
-const impacts = [...floor.querySelectorAll(".impact")];
+let impacts = [];
 let warningTimer = null;
 
 function animateClass(node, name) {
@@ -206,8 +254,7 @@ function showWrite(events) {
     ? `${workerName(collision.thread)} overwrote ${collision.before} → ${collision.after}`
     : `${workerName(finalWrite.thread)} wrote ${finalWrite.after}`;
   if (collisions.length > 1) {
-    const workers = collisions.map((event) => workerName(event.thread)).join(" + ");
-    note.textContent = `${workers} · ${collision.before} → ${finalWrite.after}`;
+    note.textContent = `${collisions.length} stale writes · ${collision.before} → ${finalWrite.after}`;
   }
 
   clearTimeout(warningTimer);
@@ -228,7 +275,7 @@ function showWrite(events) {
 }
 
 function updateMeters() {
-  const { config, expected, totalWrites, counter, tick, mutexOwner } = simulation;
+  const { expected, totalWrites, counter, tick, mutexOwner, config } = simulation;
   const lost = totalWrites - counter;
   byId("tick-label").textContent = `Tick ${twoDigits(tick)}`;
   byId("expected").textContent = twoDigits(expected);
@@ -237,6 +284,173 @@ function updateMeters() {
   byId("loss-meter").classList.toggle("danger", lost > 0);
   byId("gate").dataset.lock = mutexOwner ? "held" : config.useMutex ? "on" : "off";
   byId("lock-state").textContent = mutexOwner ? `${workerName(mutexOwner)} holds` : config.useMutex ? "Open" : "Off";
+}
+
+const flowStops = [...document.querySelectorAll("[data-phase]")];
+const codeLines = [...document.querySelectorAll("[data-code]")];
+const workerCode = byId("worker-code-title").closest("section");
+const mutexImplementation = byId("mutex-implementation");
+const codeLinks = byId("code-links");
+const callViews = [...workerCode.querySelectorAll("[data-call]")].map((button) => {
+  const { call } = button.dataset;
+  const section = byId(button.getAttribute("aria-controls"));
+  return { call, button, section, line: section.querySelector(".cpp-line"), arrow: codeLinks.querySelector(`[data-code-link="${call}"]`) };
+});
+const mutexStates = { off: "Off", ready: "Unlocked", held: "Locked" };
+const threadPhases = { ACQUIRE: "Ready to acquire", READ: "Ready to read", INCREMENT: "Ready to increment", WRITE: "Ready to write", RELEASE: "Ready to release", DONE: "Finished" };
+const codePhase = (action) => action === "WAIT" ? "ACQUIRE" : action;
+let inspectedCall = null;
+let workerCodeEvents = [];
+
+function codeActor(thread, status, message) {
+  const tag = element("span", `code-actor ${status}`, `${workerName(thread)} · ${message}`);
+  tag.style.setProperty("--actor-color", colors[thread.id - 1]);
+  return tag;
+}
+
+function drawCallLinks() {
+  if (mutexImplementation.hidden) return;
+  const panel = workerCode.getBoundingClientRect();
+  if (!panel.width || !panel.height) return;
+  codeLinks.setAttribute("viewBox", `0 0 ${panel.width} ${panel.height}`);
+  for (const [index, { button, line, arrow }] of callViews.entries()) {
+    const source = button.closest(".code-line").getBoundingClientRect();
+    const target = line.getBoundingClientRect();
+    const startX = source.right - panel.left + 1;
+    const startY = button.getBoundingClientRect().top - panel.top + button.offsetHeight / 2;
+    const targetX = target.right - panel.left + 1;
+    const targetY = target.top - panel.top + 13;
+    const railX = panel.width - 13 - index * 10;
+    const tip = targetX + 6;
+    arrow.querySelector("path").setAttribute("d", `M ${startX} ${startY} H ${railX} V ${targetY} H ${tip}`);
+    arrow.querySelector("polygon").setAttribute("points", `${targetX},${targetY} ${tip},${targetY - 4} ${tip},${targetY + 4}`);
+  }
+}
+
+function updateMutexCode() {
+  const enabled = simulation.config.useMutex;
+  mutexImplementation.hidden = !enabled;
+  codeLinks.classList.toggle("is-hidden", !enabled);
+  workerCode.classList.toggle("has-call-links", enabled);
+  if (!enabled) return;
+
+  const { mutexOwner, waitQueue } = simulation;
+  const lockValue = byId("cpp-lock-value");
+  lockValue.textContent = `locked = ${Boolean(mutexOwner)}`;
+  lockValue.dataset.held = String(Boolean(mutexOwner));
+
+  const latestCall = workerCodeEvents.find(({ action }) => action === "WAIT")
+    ?? workerCodeEvents.find(({ call }) => call);
+  const shownCall = inspectedCall ?? (latestCall ? codePhase(latestCall.action) : null);
+  const explanation = {
+    ACQUIRE: "The exchange sets the flag to true and returns the old value. False grants the lock. True keeps the worker waiting.",
+    RELEASE: "The store sets locked to false so another worker can acquire it."
+  };
+  byId("cpp-explanation").textContent = explanation[shownCall]
+    ?? "Select acquire() or release() to follow its arrow into the C++ code.";
+
+  for (const { call, button, section, line, arrow } of callViews) {
+    const matching = workerCodeEvents.filter(({ action }) => codePhase(action) === call);
+    const actors = matching.map(({ action, thread, lockWasHeld }) => {
+      if (action === "WAIT") return codeActor(thread, "waiting", lockWasHeld ? "old true · waits" : "waiting in queue");
+      return codeActor(thread, "ran", action === "ACQUIRE" ? "old false · acquired" : "stored false");
+    });
+    const waiting = call === "ACQUIRE" ? waitQueue : [];
+    for (const thread of waiting) {
+      if (!matching.some((event) => event.thread === thread)) actors.push(codeActor(thread, "waiting", "waiting"));
+    }
+
+    const executed = matching.find(({ action }) => action !== "WAIT");
+    const activeThread = executed?.thread ?? matching[0]?.thread;
+    const active = Boolean(activeThread);
+    const inspected = inspectedCall === call;
+    const queued = !active && waiting.length > 0;
+    button.setAttribute("aria-pressed", String(inspected));
+    section.classList.toggle("inspected", inspected);
+    line.classList.toggle("active", Boolean(executed));
+    line.classList.toggle("waiting", !executed && waiting.length > 0);
+    arrow.classList.toggle("active", active);
+    arrow.classList.toggle("waiting", queued);
+    arrow.classList.toggle("inspected", inspected);
+    const colorThread = activeThread ?? waiting[0];
+    arrow.style.setProperty("--link-color", colorThread ? colors[colorThread.id - 1] : "var(--lavender)");
+    line.querySelector(".cpp-actors").replaceChildren(...actors);
+  }
+  drawCallLinks();
+}
+
+function updateWorkerCode(events) {
+  workerCodeEvents = events;
+  const { config, tick, waitQueue } = simulation;
+  byId("code-tick").textContent = tick ? `Tick ${twoDigits(tick)}` : "Ready";
+  byId("code-hint").textContent = config.useMutex
+    ? "Only the owner runs lines 2–4. A blocked worker stays on line 1."
+    : "Every worker can read, change its local copy, and write to the shared counter.";
+
+  for (const line of codeLines) {
+    const phase = line.dataset.code;
+    line.hidden = !config.useMutex && (phase === "ACQUIRE" || phase === "RELEASE");
+    const matching = events.filter(({ action }) => codePhase(action) === phase);
+    const actors = matching.map(({ thread, action, stale, after }) => {
+      const labels = { ACQUIRE: "acquired", WAIT: "waiting", READ: `read ${after}`, INCREMENT: `local ${after}`, WRITE: stale ? `stale write of ${after}` : `wrote ${after}`, RELEASE: "released" };
+      const tone = action === "WAIT" ? "waiting" : stale ? "lost" : "ran";
+      return codeActor(thread, tone, labels[action]);
+    });
+    if (phase === "ACQUIRE") {
+      for (const thread of waitQueue) {
+        if (!matching.some((event) => event.thread === thread)) {
+          actors.push(codeActor(thread, "waiting", "waiting"));
+        }
+      }
+    }
+    line.classList.toggle("current", matching.some(({ action }) => action !== "WAIT"));
+    line.classList.toggle("has-waiter", phase === "ACQUIRE" && waitQueue.length > 0);
+    line.classList.toggle("stale", matching.some((event) => event.stale));
+    line.querySelector(".code-actors").replaceChildren(...actors);
+  }
+  updateMutexCode();
+}
+
+function updateInspector(events = []) {
+  const { mutexOwner, waitQueue, config } = simulation;
+  const status = mutexOwner ? "held" : config.useMutex ? "ready" : "off";
+  byId("mutex-inspector").dataset.state = status;
+  byId("mutex-status").textContent = mutexStates[status];
+  byId("mutex-owner").textContent = mutexOwner ? workerName(mutexOwner) : "None";
+  byId("mutex-waiting").textContent = waitQueue.length ? waitQueue.map(workerName).join(", ") : "None";
+  byId("mutex-counter").textContent = simulation.counter;
+  byId("register").classList.toggle("protected", Boolean(mutexOwner));
+  byId("critical-label").textContent = config.useMutex ? "Critical section" : "Unprotected update";
+  document.querySelector(".timeline").dataset.mutex = config.useMutex ? "on" : "off";
+  for (const stop of flowStops) {
+    stop.classList.toggle("current", events.some(({ action }) => action === stop.dataset.phase));
+  }
+
+  byId("thread-states").replaceChildren(...simulation.threads.map((thread) => {
+    const item = element("li", "thread-state");
+    const title = element("strong", "", workerName(thread));
+    title.style.color = colors[thread.id - 1];
+    const owner = thread === mutexOwner;
+    const blocked = waitQueue.includes(thread);
+    item.dataset.workerState = owner ? "owner" : blocked ? "blocked" : "ready";
+    const statusText = blocked ? "Blocked in acquire()" : `${owner ? "Owner · " : ""}${threadPhases[thread.phase]}`;
+    const trackLabel = config.multiCore ? `CPU ${thread.id} · ` : "";
+    item.append(title, element("span", "", statusText), element("small", "", `${trackLabel}Private copy ${thread.local ?? "—"}`));
+    return item;
+  }));
+
+  byId("latest-title").textContent = events.length ? `Tick ${twoDigits(simulation.tick)}` : "Next step";
+  const rows = events.map((event) => {
+    const item = element("li", "latest-event");
+    if (event.stale || event.action === "WAIT") item.dataset.attention = "true";
+    item.append(
+      element("strong", "", `${workerName(event.thread)} · ${eventAction(event)}`),
+      element("span", "", event.detail)
+    );
+    return item;
+  });
+  byId("latest-events").replaceChildren(...(rows.length ? rows : [element("li", "", config.useMutex ? "Step to let a worker call acquire()." : "Step to let a worker read the shared register.")]));
+  updateWorkerCode(events);
 }
 
 // FACTORY DRAWING   Coordinates are in CSS pixels. The backing canvas is
@@ -295,13 +509,15 @@ function floorGeometry() {
   const w = boardWidth;
   const h = boardHeight;
   const small = w < 535;
+  const { multiCore, cores } = simulation.config;
+  const firstLaneY = multiCore ? h - 53 - (cores - 1) * laneSpacing : h - 141;
   return {
-    w, h, small,
+    w, h, small, multiCore,
     railStart: small ? 11 : 24,
     railEnd: w - (small ? 11 : 24),
     stations: [w * (small ? .225 : .255), w * .5, w * (small ? .785 : .745)],
-    stationY: h - 231,
-    beltYs: simulation.config.cores === 1 ? [h - 141] : [h - 169, h - 111],
+    stationY: firstLaneY - (multiCore ? 62 : 90),
+    beltYs: Array.from({ length: cores }, (_, lane) => firstLaneY + lane * laneSpacing),
     dockY: h - 39
   };
 }
@@ -347,7 +563,7 @@ function drawGate(g) {
   // The gate sits ahead of the Read station and remains held through Write.
   if (simulation.config.useMutex) {
     const held = Boolean(simulation.mutexOwner);
-    const x = g.railStart + (g.small ? 7 : 78);
+    const x = g.stations[0] - (g.small ? 24 : 66);
     const top = g.beltYs[0] - 24;
     const end = g.beltYs.at(-1) + 23;
     rounded(x - 4, top, 8, end - top, 2, "#393458", "#8176a5");
@@ -355,7 +571,12 @@ function drawGate(g) {
       rounded(x - 8, y - 20, 16, 6, 2, "#51427d", "#b29bff");
       rounded(x - 8, y + 14, 16, 6, 2, "#51427d", "#b29bff");
     }
-    dot(x, top - 5, 3, held ? "#c5afff" : "#3EE6C4");
+    const lamp = held ? "#c5afff" : "#3EE6C4";
+    dot(x, top - 5, 3, lamp);
+    if (!g.small) {
+      label("ACQUIRE", x, top - 13, lamp, 10);
+      label("RELEASE", g.railEnd - 64, top - 13, "#c5afff", 10);
+    }
   }
 }
 
@@ -414,8 +635,14 @@ function drawBelt(g, y, index, offset) {
     rounded(x - 23, y - 20, 46, 41, 5, `${color}14`, `${color}76`);
     line([[x - 19, y + 20], [x + 19, y + 20]], `${color}d4`, 2);
   }
-  rounded(left + 5, y - 10, g.small ? 47 : 60, 20, 3, "#101631", "#71669e");
-  label(`CPU ${index + 1}`, left + (g.small ? 28 : 35), y, "#e8ecf8", g.small ? 10 : 11);
+  if (g.multiCore) {
+    const color = colors[index];
+    rounded(left + 6, y - 36, 78, 15, 3, "#101631", `${color}a0`);
+    label(`CPU ${index + 1} · T${index + 1}`, left + 45, y - 28, color, 9);
+  } else {
+    rounded(left + 5, y - 10, g.small ? 47 : 60, 20, 3, "#101631", "#71669e");
+    label("CPU 1", left + (g.small ? 28 : 35), y, "#e8ecf8", g.small ? 10 : 11);
+  }
   if (!g.small) {
     for (let x = right - 39; x <= right - 20; x += 9) {
       line([[x - 4, y - 5], [x, y], [x - 4, y + 5]], "#b8acdf83", 1.5);
@@ -457,8 +684,8 @@ function drawDock(g) {
 function drawRobot(thread, point, active, showDockValue) {
   const { x, y, scale } = point;
   const color = colors[thread.id - 1];
-  const done = thread.completed === simulation.config.operations;
-  const waiting = simulation.mutexOwner && simulation.mutexOwner !== thread && !done;
+  const done = thread.phase === "DONE";
+  const waiting = simulation.waitQueue.includes(thread);
   const showValue = thread.local !== null && (active || (showDockValue && thread.phase !== "READ"));
   ctx.save();
   ctx.translate(x, y);
@@ -499,8 +726,16 @@ function drawRobot(thread, point, active, showDockValue) {
 }
 
 function stopPosition(g, thread, stop) {
-  if (!stop) return dockPosition(g, thread.id);
-  return { x: g.stations[phases.indexOf(stop.phase)], y: g.beltYs[stop.lane], scale: g.small ? .91 : 1.16 };
+  if (!stop && !g.multiCore) return dockPosition(g, thread.id);
+
+  let phase = stop?.phase;
+  if (!phase && simulation.waitQueue.includes(thread)) phase = "ACQUIRE";
+  if (!phase && thread.phase === "DONE") phase = simulation.config.useMutex ? "RELEASE" : "WRITE";
+  let x = g.stations[phases.indexOf(phase)] ?? g.railStart + (g.small ? 22 : 37);
+  if (phase === "ACQUIRE") x = g.stations[0] - (g.small ? 24 : 66);
+  if (phase === "RELEASE") x = g.railEnd - (g.small ? 21 : 64);
+  const lane = g.multiCore ? thread.id - 1 : stop.lane;
+  return { x, y: g.beltYs[lane], scale: g.small ? .91 : 1.16 };
 }
 
 function smooth(value) {
@@ -520,6 +755,7 @@ function robotPosition(g, thread, previous, next, progress) {
   const start = stopPosition(g, thread, previous);
   const end = stopPosition(g, thread, next);
   if (reducedMotion.matches || progress >= 1) return end;
+  if (g.multiCore) return between(start, end, smooth(progress));
   if (previous && next) return between(start, end, smooth(progress));
   if (!previous && !next) return start;
 
@@ -548,13 +784,13 @@ function drawFloor() {
   g.beltYs.forEach((y, index) => drawBelt(g, y, index, beltOffset));
   drawGate(g);
   phases.forEach((phase, index) => drawStation(g, phase, index));
-  drawDock(g);
+  if (!g.multiCore) drawDock(g);
 
   const placements = simulation.threads.map((thread) => {
     const index = thread.id - 1;
     const next = target[index];
     const position = robotPosition(g, thread, displayPlan[index], next, progress);
-    return { thread, position, active: position.y < g.dockY - 18 };
+    return { thread, position, active: g.multiCore ? Boolean(next) : position.y < g.dockY - 18 };
   });
   placements.sort((first, second) => first.position.y - second.position.y);
   placements.forEach(({ thread, position, active }) => drawRobot(thread, position, active, !g.small));
@@ -568,6 +804,8 @@ const soundCues = {
   READ: { type: "sine", notes: [{ hz: 560, at: 0, length: .08 }] },
   INCREMENT: { type: "sine", notes: [{ hz: 660, at: 0, length: .07 }, { hz: 880, at: .045, length: .08 }] },
   WRITE: { type: "triangle", notes: [{ hz: 350, at: 0, length: .105 }] },
+  ACQUIRE: { type: "triangle", notes: [{ hz: 420, at: 0, length: .09 }] },
+  RELEASE: { type: "sine", notes: [{ hz: 310, at: 0, length: .09 }] },
   lost: { type: "triangle", notes: [{ hz: 280, at: 0, length: .11 }, { hz: 185, at: .08, length: .14 }] },
   incorrect: { type: "square", notes: [{ hz: 165, at: 0, length: .14 }, { hz: 110, at: .19, length: .24 }] },
   correct: { type: "sine", notes: [
@@ -642,8 +880,9 @@ function playTickSound(events, outcome) {
     cues = [soundCues.lost];
   } else {
     const actions = new Set(events.map(({ action }) => action));
-    cues = [...actions].map((action) => soundCues[action]);
+    cues = [...actions].map((action) => soundCues[action]).filter(Boolean);
   }
+  if (!cues.length) return;
   if (soundContext.state === "running") playCues(cues);
   else pendingSound = cues;
 }
@@ -706,10 +945,11 @@ function finishMove() {
   appendEvents(events);
   showWrite(events);
   updateMeters();
+  updateInspector(events);
   drawFloor();
 
-  const { expected, counter, totalWrites } = simulation;
-  const finished = totalWrites === expected;
+  const { expected, counter } = simulation;
+  const finished = runFinished(simulation);
   const matches = counter === expected;
   playTickSound(events, finished ? (matches ? "correct" : "incorrect") : null);
   if (finished) {
@@ -751,9 +991,8 @@ function startFrames(next) {
 }
 
 function revealFloorOnMobile() {
-  // The transport stays reachable at the bottom on a narrow screen.
-  // Bring a below-the-fold factory into view when a fresh run starts.
-  const section = floor.closest("section");
+  // Keep the worker code in view next to the fixed Step controls on mobile.
+  const section = byId("worker-code-title").closest("section");
   if (stackedLayout.matches && section.getBoundingClientRect().top > innerHeight * .28) {
     section.scrollIntoView({ behavior: reducedMotion.matches ? "instant" : "smooth" });
   }
@@ -770,11 +1009,11 @@ function resetSimulation() {
   stopSounds();
   clearTimeout(warningTimer);
   simulation = createSimulation(readSettings());
+  inspectedCall = null;
   movement = null;
   displayPlan = Array(simulation.config.threadCount).fill(null);
   floor.classList.remove("shake");
   register.classList.remove("flash", "danger");
-  impacts.forEach((effect) => effect.classList.remove("burst"));
   warning.hidden = true;
   const digit = element("span", "digit", "00");
   digit.id = "counter";
@@ -782,16 +1021,50 @@ function resetSimulation() {
   byId("register-note").textContent = "Waiting for a write";
   byId("result").textContent = "";
   const { config } = simulation;
+  // In Multi-core the lanes replace the dispatch dock. Each extra CPU adds
+  // one lane's height while the shared register stays in the same position.
+  const heightAdjustment = config.multiCore ? (config.cores - 3) * laneSpacing : 0;
+  floor.style.setProperty("--lane-height-adjustment", `${heightAdjustment}px`);
+  impacts = Array.from({ length: config.cores }, () => element("span", "impact"));
+  byId("impacts").replaceChildren(...impacts);
   updateRange(threadInput, config.threadCount);
   updateRange(operationsInput, config.operations);
-  byId("mode-hint").textContent = config.cores === 1
-    ? "One CPU track · workers take turns"
-    : "Two CPU tracks · workers can move in parallel";
-  byId("mutex-description").textContent = config.useMutex ? "One worker inside at a time" : "Allow overlapping updates";
+  byId("mode-hint").textContent = config.multiCore
+    ? `${config.cores} ${config.cores === 1 ? "CPU track" : "CPU tracks"} · one per worker`
+    : "One CPU track · workers take turns";
+  byId("mutex-description").textContent = config.useMutex ? "Protect Read through Write" : "Allow overlapping updates";
+  const mode = config.useMutex ? "lock" : "race";
+  byId("demo-hint").textContent = config.threadCount === 1
+    ? "A single worker has no other thread competing for the counter."
+    : config.useMutex ? "Watch workers wait while the owner updates the counter."
+      : "Follow workers reading the same value before any of them writes.";
+  for (const button of demoButtons) {
+    button.setAttribute("aria-pressed", String(button.dataset.demo === mode));
+  }
   clearTape();
   setPlayback("idle");
   updateMeters();
-  drawFloor();
+  updateInspector();
+  resizeFloor();
+}
+
+for (const button of demoButtons) {
+  button.addEventListener("click", () => {
+    const { demo } = button.dataset;
+    mutexInput.checked = demo !== "race";
+    resetSimulation();
+  });
+}
+
+for (const { call, button, line } of callViews) {
+  button.addEventListener("click", () => {
+    inspectedCall = inspectedCall === call ? null : call;
+    updateMutexCode();
+    const visibleBottom = innerHeight - (stackedLayout.matches ? 70 : 12);
+    if (inspectedCall && line.getBoundingClientRect().bottom > visibleBottom) {
+      line.scrollIntoView({ behavior: reducedMotion.matches ? "instant" : "smooth", block: "center" });
+    }
+  });
 }
 
 byId("run").addEventListener("click", () => {
@@ -830,6 +1103,6 @@ speedInput.addEventListener("input", () => {
 
 updateRange(speedInput, "1×");
 resetSimulation();
-resizeFloor();
 new ResizeObserver(resizeFloor).observe(canvas);
+new ResizeObserver(drawCallLinks).observe(workerCode);
 reducedMotion.addEventListener("change", drawFloor);

@@ -17,11 +17,21 @@
   <main class="wrap">
     <div class="intro">
       <h1>Counter Factory</h1>
-      <p>Send robot workers down the CPU tracks and see what happens when they share one counter.</p>
+      <p>Trace a lost update, then follow the mutex that keeps the shared counter safe.</p>
     </div>
     <div class="layout">
       <section class="panel controls" aria-labelledby="controls-title">
         <h2 id="controls-title">Run controls</h2>
+        <fieldset class="demo-picker">
+          <legend class="setting-label">Quick demos</legend>
+          <button type="button" class="demo-button" data-demo="race" aria-pressed="false">Race condition</button>
+          <button type="button" class="demo-button" data-demo="lock" aria-pressed="true">Blocking lock</button>
+        </fieldset>
+        <div class="actions">
+          <button type="button" id="run" class="button main"><span id="run-icon" class="button-symbol play" aria-hidden="true"></span><span id="run-text">Start</span></button>
+          <button type="button" id="step" class="button"><span class="button-symbol" aria-hidden="true">▸│</span>Step</button>
+          <button type="button" id="reset" class="button"><span class="button-symbol" aria-hidden="true">↻</span>Reset</button>
+        </div>
         <div class="settings">
           <div>
             <div class="setting-label"><label for="threads">Threads</label><output id="threads-value" for="threads">2</output></div>
@@ -29,8 +39,8 @@
             <div class="ends" aria-hidden="true"><span>1</span><span>8</span></div>
           </div>
           <div>
-            <div class="setting-label"><label for="operations">Operations per thread</label><output id="operations-value" for="operations">3</output></div>
-            <input id="operations" type="range" min="1" max="10" value="3">
+            <div class="setting-label"><label for="operations">Operations per thread</label><output id="operations-value" for="operations">1</output></div>
+            <input id="operations" type="range" min="1" max="10" value="1">
             <div class="ends" aria-hidden="true"><span>1</span><span>10</span></div>
           </div>
           <div>
@@ -41,60 +51,129 @@
           <fieldset>
             <legend class="setting-label">CPU mode</legend>
             <div class="segments">
-              <label><input type="radio" name="cpu-mode" value="1" checked><span>Single core</span></label>
-              <label><input type="radio" name="cpu-mode" value="2"><span>Multi-core</span></label>
+              <label><input type="radio" name="cpu-mode" value="single" checked><span>Single core</span></label>
+              <label><input type="radio" name="cpu-mode" value="multi"><span>Multi-core</span></label>
             </div>
           </fieldset>
           <div class="switch-control">
-            <div><label id="mutex-label" class="setting-label" for="mutex">Use mutex</label><p id="mutex-description">Allow overlapping updates</p></div>
-            <label class="switch"><input id="mutex" type="checkbox" role="switch" aria-labelledby="mutex-label" aria-describedby="mutex-description"><span class="switch-track" aria-hidden="true"></span></label>
+            <div><label id="mutex-label" class="setting-label" for="mutex">Use mutex</label><p id="mutex-description">Protect Read through Write</p></div>
+            <label class="switch"><input id="mutex" type="checkbox" role="switch" aria-labelledby="mutex-label" aria-describedby="mutex-description" checked><span class="switch-track" aria-hidden="true"></span></label>
           </div>
           <div class="switch-control sound-control">
             <label id="sound-label" class="setting-label" for="sound-effects">Sound effects</label>
             <label class="switch"><input id="sound-effects" type="checkbox" role="switch" aria-labelledby="sound-label" checked><span class="switch-track" aria-hidden="true"></span></label>
           </div>
         </div>
-        <div class="actions">
-          <button type="button" id="run" class="button main"><span id="run-icon" class="button-symbol play" aria-hidden="true"></span><span id="run-text">Start</span></button>
-          <button type="button" id="step" class="button"><span class="button-symbol" aria-hidden="true">▸│</span>Step</button>
-          <button type="button" id="reset" class="button"><span class="button-symbol" aria-hidden="true">↻</span>Reset</button>
-        </div>
-        <p class="control-hint">Use Step to move the factory through one tick at a time.</p>
+        <p class="control-hint">Use Step to follow the highlighted code. Select a past event for details.</p>
       </section>
 
       <div class="workspace">
+        <section id="mutex-inspector" class="panel inspector" aria-labelledby="inspector-title" data-state="new">
+          <div class="panel-head">
+            <div><h2 id="inspector-title">Mutex inspector</h2><p id="demo-hint">Watch one worker wait while the owner updates the counter.</p></div>
+          </div>
+          <dl class="mutex-summary" aria-label="Live mutex state">
+            <div><dt>Mutex state</dt><dd id="mutex-status">Unlocked</dd></div>
+            <div><dt>Owner</dt><dd id="mutex-owner">None</dd></div>
+            <div><dt>Blocked threads</dt><dd id="mutex-waiting">None</dd></div>
+            <div><dt>Shared counter</dt><dd id="mutex-counter">0</dd></div>
+          </dl>
+          <div class="critical-path" aria-label="Steps in one counter update">
+            <span class="path-stop flow-mutex" data-phase="ACQUIRE">Acquire</span>
+            <div class="critical-region">
+              <span id="critical-label" class="critical-label">Critical section</span>
+              <ol class="path-operations">
+                <li class="path-stop read" data-phase="READ">Read</li>
+                <li class="path-stop increment" data-phase="INCREMENT">Increment</li>
+                <li class="path-stop write" data-phase="WRITE">Write</li>
+              </ol>
+            </div>
+            <span class="path-stop flow-mutex" data-phase="RELEASE">Release</span>
+          </div>
+          <ul id="thread-states" class="thread-states" aria-label="Thread states"></ul>
+          <div class="latest-tick"><h3 id="latest-title">Next step</h3><ul id="latest-events" aria-labelledby="latest-title"><li>Step to let a worker call acquire().</li></ul></div>
+        </section>
         <section class="panel" aria-labelledby="floor-title">
           <div class="panel-head">
             <div><h2 id="floor-title">Factory floor</h2><p id="mode-hint">One CPU track · workers take turns</p></div>
             <span id="run-state" class="run-state" data-state="idle">Ready</span>
           </div>
-          <div id="floor" class="floor">
-            <canvas id="factory" aria-hidden="true"></canvas>
-            <div class="terminal clock"><small>SIMULATION</small><strong id="tick-label">Tick 00</strong></div>
-            <div id="register" class="machine">
-              <h3>Shared register</h3>
-              <div id="register-glass" class="glass"><span id="counter" class="digit">00</span></div>
-              <span id="register-note" class="register-note">Waiting for a write</span>
+          <div class="floor-layout">
+            <section class="worker-code" aria-labelledby="worker-code-title">
+              <div class="worker-code-heading">
+                <h3 id="worker-code-title">Worker code</h3>
+                <span id="code-tick">Ready</span>
+              </div>
+              <p id="code-hint">Each highlight shows the line a worker reached.</p>
+              <ol id="code-lines" aria-label="Pseudocode for one counter update">
+                <li class="code-line" data-code="ACQUIRE"><button type="button" class="code-call" data-call="ACQUIRE" aria-controls="cpp-acquire" aria-pressed="false"><code>acquire()</code></button><span class="code-actors"></span></li>
+                <li class="code-line" data-code="READ"><code>local = counter</code><span class="code-actors"></span></li>
+                <li class="code-line" data-code="INCREMENT"><code>local = local + 1</code><span class="code-actors"></span></li>
+                <li class="code-line" data-code="WRITE"><code>counter = local</code><span class="code-actors"></span></li>
+                <li class="code-line" data-code="RELEASE"><button type="button" class="code-call" data-call="RELEASE" aria-controls="cpp-release" aria-pressed="false"><code>release()</code></button><span class="code-actors"></span></li>
+              </ol>
+              <section id="mutex-implementation" class="mutex-implementation" aria-labelledby="mutex-code-title">
+                <div class="worker-code-heading">
+                  <h4 id="mutex-code-title">Mutex code in C++</h4>
+                  <output id="cpp-lock-value" aria-label="Current lock value">locked = false</output>
+                </div>
+                <div class="cpp-code">
+                  <pre><code>bool locked = false;</code></pre>
+                  <div id="cpp-acquire" class="cpp-function" data-implementation="ACQUIRE">
+                    <pre><code>void acquire() {</code></pre>
+                    <div class="cpp-line" data-atomic="ACQUIRE"><pre><code>  while (__atomic_exchange_n(
+      &amp;locked, true, __ATOMIC_ACQUIRE)) {
+  }</code></pre><span class="cpp-actors"></span></div>
+                    <pre><code>}</code></pre>
+                  </div>
+                  <div id="cpp-release" class="cpp-function" data-implementation="RELEASE">
+                    <pre><code>void release() {</code></pre>
+                    <div class="cpp-line" data-atomic="RELEASE"><pre><code>  __atomic_store_n(
+      &amp;locked, false, __ATOMIC_RELEASE);</code></pre><span class="cpp-actors"></span></div>
+                    <pre><code>}</code></pre>
+                  </div>
+                </div>
+                <p id="cpp-explanation" class="code-caption">Select acquire() or release() to follow its arrow into the C++ code.</p>
+                <p class="code-caption cpp-model-note">The C++ spinlock repeats its test while busy. The factory keeps waiting workers parked at acquire().</p>
+              </section>
+              <svg id="code-links" class="code-links" aria-hidden="true">
+                <g data-code-link="ACQUIRE"><path></path><polygon></polygon></g>
+                <g data-code-link="RELEASE"><path></path><polygon></polygon></g>
+              </svg>
+            </section>
+            <div class="factory-visual">
+              <div id="floor" class="floor">
+                <canvas id="factory" aria-hidden="true"></canvas>
+                <div class="terminal clock"><small>SIMULATION</small><strong id="tick-label">Tick 00</strong></div>
+                <div id="register" class="machine">
+                  <h3>Shared register</h3>
+                  <div id="register-glass" class="glass"><span id="counter" class="digit">00</span></div>
+                  <span id="register-note" class="register-note">Waiting for a write</span>
+                </div>
+                <div id="gate" class="terminal gate" data-lock="on"><small>MUTEX GATE</small><strong id="lock-state">Open</strong></div>
+                <div id="warning" class="warning" hidden><span class="warning-icon" aria-hidden="true">!</span> Lost update</div>
+                <div id="impacts" aria-hidden="true"></div>
+              </div>
+              <dl class="meters" aria-label="Counter results">
+                <div class="meter"><dt>Expected final</dt><dd id="expected">02</dd></div>
+                <div class="meter"><dt>Writes completed</dt><dd id="writes">00 / 02</dd></div>
+                <div id="loss-meter" class="meter"><dt>Lost updates</dt><dd id="lost">00</dd></div>
+              </dl>
+              <p id="result" class="result" role="status"></p>
             </div>
-            <div id="gate" class="terminal gate" data-lock="off"><small>MUTEX GATE</small><strong id="lock-state">Off</strong></div>
-            <div id="warning" class="warning" hidden><span class="warning-icon" aria-hidden="true">!</span> Lost update</div>
-            <span class="impact" aria-hidden="true"></span><span class="impact" aria-hidden="true"></span>
           </div>
-          <dl class="meters" aria-label="Counter results">
-            <div class="meter"><dt>Expected final</dt><dd id="expected">06</dd></div>
-            <div class="meter"><dt>Writes completed</dt><dd id="writes">00 / 06</dd></div>
-            <div id="loss-meter" class="meter"><dt>Lost updates</dt><dd id="lost">00</dd></div>
-          </dl>
-          <p id="result" class="result" role="status"></p>
         </section>
 
         <section class="panel timeline" aria-labelledby="timeline-title">
           <div class="panel-head">
-            <div><h2 id="timeline-title">Event conveyor</h2><p>Stacked events share a tick. Red marks a stale write.</p></div>
+            <div><h2 id="timeline-title">Event conveyor</h2><p>Choose an event to see what a worker did and how the counter changed.</p></div>
             <ul class="legend" aria-label="Event symbols">
               <li class="read"><span class="glyph" aria-hidden="true">R</span> Read</li>
               <li class="increment"><span class="glyph" aria-hidden="true">+1</span> Increment</li>
               <li class="write"><span class="glyph" aria-hidden="true">W</span> Write</li>
+              <li class="acquire mutex-legend"><span class="glyph" aria-hidden="true">A</span> Acquire</li>
+              <li class="wait mutex-legend"><span class="glyph" aria-hidden="true">…</span> Wait</li>
+              <li class="release mutex-legend"><span class="glyph" aria-hidden="true">U</span> Release</li>
             </ul>
           </div>
           <div id="tape" class="tape" tabindex="0" role="region" aria-label="Scrollable timeline of factory events">
@@ -109,8 +188,8 @@
       <summary>How the factory maps to real threads</summary>
       <p>At <strong>Read</strong>, a worker copies the register. At <strong>Increment</strong>, it adds one to its private copy. At <strong>Write</strong>, it stores that copy back in the register.</p>
       <p>Try two workers and one operation each. With the mutex off, both read 0 and write 1. The second write overwrites 1 with 1, so one update is lost. One worker has no competing update.</p>
-      <p>With the mutex on, a worker holds the gate from Read through Write. The next worker waits, reads the new value, and makes its own update.</p>
-      <p>The tracks model CPUs in JavaScript. On two tracks, reads at the same tick see the starting register value, and writes commit in track order.</p>
+      <p><code>acquire()</code> gives a worker the mutex before Read. If someone else owns it, the worker waits on that line. <code>release()</code> frees the mutex after Write, so a waiting worker can acquire it and read the updated counter.</p>
+      <p>The CPU tracks model scheduling in JavaScript. In Single core, workers take turns on CPU 1. In Multi-core, worker T1 stays on CPU 1, T2 on CPU 2, and so on. The workers still share one counter and one mutex. Simultaneous reads without the mutex use the counter value at the start of that tick.</p>
     </details>
   </main>
 
