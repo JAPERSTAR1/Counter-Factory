@@ -191,6 +191,15 @@
       <p><code>acquire()</code> gives a worker the mutex before Read. If someone else owns it, the worker waits on that line. <code>release()</code> frees the mutex after Write, so a waiting worker can acquire it and read the updated counter.</p>
       <p>The CPU tracks model scheduling in JavaScript. In Single core, workers take turns on CPU 1. In Multi-core, worker T1 stays on CPU 1, T2 on CPU 2, and so on. The workers still share one counter and one mutex. Simultaneous reads without the mutex use the counter value at the start of that tick.</p>
     </details>
+    <details id="how-to-use" class="panel guide">
+      <summary>How to use the simulator</summary>
+      <ol>
+        <li><strong>Set up the demo.</strong> Set <strong>Threads</strong> to 2 and <strong>Operations per thread</strong> to 1. Choose <strong>Single core</strong> for one shared track or <strong>Multi-core</strong> for one track per worker.</li>
+        <li><strong>Run the race.</strong> Choose <strong>Race condition</strong> and press <strong>Step</strong> to advance one tick at a time. The register finishes at 1 of 2 with one lost update. Select the red event in the <strong>Event conveyor</strong> to see which value was overwritten.</li>
+        <li><strong>Run with the mutex.</strong> Choose <strong>Blocking lock</strong> and step through the same setup. Watch <strong>Owner</strong> and <strong>Blocked threads</strong> while the highlighted code follows each worker. Select <code>acquire()</code> or <code>release()</code> in <strong>Worker code</strong> to follow its arrow into the C++ example. The register finishes at 2 of 2.</li>
+        <li><strong>Control playback.</strong> Use <strong>Start</strong> for automatic playback, <strong>Pause</strong> and <strong>Resume</strong> to stop and continue, or <strong>Reset</strong> to start over with your current settings. Use <strong>Speed</strong> and <strong>Sound effects</strong> to adjust the demo.</li>
+      </ol>
+    </details>
   </main>
 
   <script src="./simulation.js"></script>
