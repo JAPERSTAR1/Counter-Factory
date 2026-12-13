@@ -1,0 +1,34 @@
+/* Reflow the eight illustrated pages on small screens and browsers without a PDF viewer. */
+* { box-sizing: border-box; }
+body { margin: auto; max-width: 50rem; background: white; color: #141934; font: 1rem/1.55 system-ui, sans-serif; }
+section { padding: 1.25rem clamp(1rem, 4vw, 2rem); border-bottom: .4rem solid #eff0f8; }
+header, h2 { color: #00685f; font-weight: 700; }
+header { font-size: .85rem; }
+h1, h2, h3 { margin: .45rem 0; line-height: 1.2; }
+h1 { font-size: clamp(1.5rem, 5vw, 2rem); }
+h2 { font-size: 1.25rem; margin-top: 1.6rem; }
+h3 { font-size: 1rem; margin: 0 0 .25rem; }
+.lead { color: #414769; margin: .8rem 0 1rem; }
+bdi, a { font-weight: 650; color: #5335a4; }
+figure { position: relative; max-width: 100%; margin: 1.25rem auto; }
+img { display: block; width: 100%; height: auto; border-radius: .5rem; }
+.control figure { max-width: min(90%, 16rem); }
+.code figure { max-width: 25rem; }
+i, .key strong {
+  display: inline-grid; place-items: center; background: #ffda79; border-radius: 50%;
+  width: 1.6rem; height: 1.6rem; font: bold .88rem system-ui; flex: none;
+}
+figure i {
+  position: absolute; transform: translate(-50%, -50%); z-index: 1;
+  box-shadow: 0 0 0 1px #151935; font-size: .72rem; width: 1.18rem; height: 1.18rem;
+}
+.mapkeys { display: flex; flex-wrap: wrap; gap: .4rem .85rem; margin: 1rem auto; }
+.mapkeys a, .item, .key, .steps>div { display: flex; align-items: flex-start; gap: .65rem; }
+.mapkeys a { align-items: center; font-size: .9rem; padding: .35rem 0; }
+.item, .key, .steps>div { padding: .85rem 0; border-bottom: 1px solid #d5dbe8; }
+.key strong { background: #181e3b; color: #66efd9; width: 2.25rem; height: 2.25rem; }
+.key:nth-child(4) strong { background: #841c43; color: white; }
+.steps strong { min-width: 4.3rem; color: #5335a4; font-size: .91rem; }
+.box { margin: 1rem 0; padding: .95rem; background: #eaf7f4; border-left: 4px solid #00756b; }
+.compare>div { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .35rem; padding: .65rem .4rem; font-size: .86rem; border-bottom: 1px solid #d5dbe8; }
+.compare>div:first-child { background: #161c36; color: white; }

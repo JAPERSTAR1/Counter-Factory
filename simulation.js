@@ -1092,11 +1092,28 @@ for (const { call, button, line } of callViews) {
   });
 }
 
+function pauseSimulation() {
+  stopFrames();
+  stopSounds();
+  setPlayback("paused");
+}
+
+// Pause on the current tick so the reader can return to the same demonstration.
+const manual = byId("manual");
+const manualView = byId("manual-view");
+byId("show-manual").addEventListener("click", () => {
+  if (playback === "running" || playback === "stepping") pauseSimulation();
+  // Some mobile PDF viewers only show page one. Use the reflowable edition there.
+  const useReader = stackedLayout.matches || !navigator.pdfViewerEnabled;
+  manualView.src = useReader ? "./guide/index.html" : byId("download-manual").href + "#view=FitH";
+  manual.showModal();
+});
+byId("close-manual").addEventListener("click", () => manual.close());
+manual.addEventListener("close", () => manualView.removeAttribute("src"));
+
 byId("run").addEventListener("click", () => {
   if (playback === "running" || playback === "stepping") {
-    stopFrames();
-    stopSounds();
-    setPlayback("paused");
+    pauseSimulation();
   } else {
     if (playback === "done") resetSimulation();
     if (playback === "idle") revealFloorOnMobile();

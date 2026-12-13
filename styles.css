@@ -1,4 +1,4 @@
-/* All graphics are drawn with CSS or Canvas. The page has no asset requests. */
+/* The simulation uses CSS and Canvas. The guide loads only on request. */
 :root {
   color-scheme: dark;
   /* AURORA palette and semantic colors for the simulation. */
@@ -50,6 +50,54 @@ button, summary, input[type="range"] { cursor: pointer; }
 .intro { padding-block: 1.85rem 1.4rem; }
 .intro h1 { font-size: clamp(2.45rem, 6vw, 4.15rem); line-height: 1.03; font-weight: 790; letter-spacing: -.06em; text-shadow: 0 0 1.55rem #8a6cff46; }
 .intro p { color: var(--muted); margin-top: .6rem; line-height: 1.5; }
+.manual-bar, .manual-head, .manual-bar button, .manual-bar a, #close-manual {
+  display: flex; align-items: center; gap: .65rem;
+}
+.manual-bar {
+  margin-bottom: 1rem; border: 1px solid #635892; border-radius: var(--radius-md);
+  background: linear-gradient(105deg, #27204c, #171b39 55%, #122b39);
+  box-shadow: inset 0 1px #ffffff0e; gap: 0;
+}
+.manual-bar button, #close-manual {
+  border: 0; color: var(--text); background: transparent; border-radius: var(--radius-md);
+}
+.manual-bar button { flex: 1; padding: .85rem 1.05rem; text-align: left; }
+.manual-bar svg, #close-manual svg {
+  width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.manual-bar .manual-book { width: 1.4rem; height: 1.4rem; color: var(--lavender); }
+.manual-title { font-size: 1rem; font-weight: 720; }
+.manual-meta { font-size: .82rem; color: #bcc4e4; }
+.read-guide { margin-left: auto; font-size: .87rem; font-weight: 650; color: var(--mint); }
+.manual-arrow { color: var(--mint); }
+.manual-bar a, .manual-head a {
+  font-size: .88rem; color: var(--text); font-weight: 650; text-decoration: none;
+}
+.manual-bar a { padding: .65rem 1.15rem; border-left: 1px solid #a9c2e342; }
+.manual-bar a:hover, .manual-head a:hover { color: var(--mint); }
+.manual-bar button:hover, #close-manual:hover { background: #b4aaff14; }
+body:has(#manual[open]) { overflow: hidden; }
+#manual {
+  width: min(62rem, 95vw); height: 93dvh; max-height: 96dvh; max-width: 100vw;
+  margin: auto; padding: 0; color: var(--text); background: #131831;
+  border: 1px solid #635892; border-radius: var(--radius-lg);
+}
+#manual[open] { display: flex; flex-direction: column; }
+#manual::backdrop { background: #030617cc; backdrop-filter: blur(5px); }
+.manual-head { padding: .45rem .6rem .45rem 1.1rem; }
+.manual-head a { margin-left: auto; padding: .5rem; color: var(--mint); }
+#close-manual { width: 2.65rem; height: 2.65rem; justify-content: center; }
+#manual-view { width: 100%; flex: 1; min-height: 0; border: 0; background: white; color-scheme: light; }
+@media (max-width: 40rem) {
+  .manual-bar button { display: grid; grid-template-columns: auto 1fr auto; gap: 0 .6rem; padding: .55rem .7rem; }
+  .manual-bar .manual-book { grid-row: 1 / 3; }
+  .manual-arrow { grid-area: 1 / 3 / 3 / 4; }
+  .manual-meta { font-size: .73rem; }
+  .read-guide { display: none; }
+  .manual-bar a { padding-inline: .75rem; gap: .3rem; }
+  #manual { width: 100%; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
+}
 .layout { display: grid; grid-template-columns: minmax(15.5rem, 17rem) minmax(0, 1fr); align-items: start; gap: 1rem; }
 .workspace { min-width: 0; display: grid; gap: .85rem; }
 .panel {
