@@ -43,6 +43,15 @@
             <input id="operations" type="range" min="1" max="10" value="1">
             <div class="ends" aria-hidden="true"><span>1</span><span>10</span></div>
           </div>
+          <div class="counter-settings">
+            <label for="initial-counter">Initial counter
+              <input id="initial-counter" type="number" min="-99999" max="99999" step="1" value="0" required aria-describedby="counter-preview">
+            </label>
+            <label for="increment">Increment
+              <input id="increment" type="number" min="1" max="9999" step="1" value="1" required aria-describedby="counter-preview">
+            </label>
+            <output id="counter-preview" for="initial-counter threads operations increment"></output>
+          </div>
           <div>
             <div class="setting-label"><label for="speed">Speed</label><output id="speed-value" for="speed">1×</output></div>
             <input id="speed" type="range" min="0" max="6" value="3" aria-valuetext="1 times speed">
@@ -108,7 +117,7 @@
               <ol id="code-lines" aria-label="Pseudocode for one counter update">
                 <li class="code-line" data-code="ACQUIRE"><button type="button" class="code-call" data-call="ACQUIRE" aria-controls="cpp-acquire" aria-pressed="false"><code>acquire()</code></button><span class="code-actors"></span></li>
                 <li class="code-line" data-code="READ"><code>local = counter</code><span class="code-actors"></span></li>
-                <li class="code-line" data-code="INCREMENT"><code>local = local + 1</code><span class="code-actors"></span></li>
+                <li class="code-line" data-code="INCREMENT"><code id="increment-code">local = local + 1</code><span class="code-actors"></span></li>
                 <li class="code-line" data-code="WRITE"><code>counter = local</code><span class="code-actors"></span></li>
                 <li class="code-line" data-code="RELEASE"><button type="button" class="code-call" data-call="RELEASE" aria-controls="cpp-release" aria-pressed="false"><code>release()</code></button><span class="code-actors"></span></li>
               </ol>
@@ -169,7 +178,7 @@
             <div><h2 id="timeline-title">Event conveyor</h2><p>Choose an event to see what a worker did and how the counter changed.</p></div>
             <ul class="legend" aria-label="Event symbols">
               <li class="read"><span class="glyph" aria-hidden="true">R</span> Read</li>
-              <li class="increment"><span class="glyph" aria-hidden="true">+1</span> Increment</li>
+              <li class="increment"><span id="increment-glyph" class="glyph" aria-hidden="true">+1</span> Increment</li>
               <li class="write"><span class="glyph" aria-hidden="true">W</span> Write</li>
               <li class="acquire mutex-legend"><span class="glyph" aria-hidden="true">A</span> Acquire</li>
               <li class="wait mutex-legend"><span class="glyph" aria-hidden="true">…</span> Wait</li>
@@ -186,15 +195,16 @@
 
     <details class="panel guide">
       <summary>How the factory maps to real threads</summary>
-      <p>At <strong>Read</strong>, a worker copies the register. At <strong>Increment</strong>, it adds one to its private copy. At <strong>Write</strong>, it stores that copy back in the register.</p>
-      <p>Try two workers and one operation each. With the mutex off, both read 0 and write 1. The second write overwrites 1 with 1, so one update is lost. One worker has no competing update.</p>
+      <p>At <strong>Read</strong>, a worker copies the register. At <strong>Increment</strong>, it adds the selected amount to its private copy. At <strong>Write</strong>, it stores that copy back in the register.</p>
+      <p>With the default values, two workers each try to add 1 to a counter starting at 0. Without the mutex, both read 0 and write 1. The second write overwrites 1 with 1, so one update is lost. One worker has no competing update.</p>
+      <p><strong>Expected final</strong> is the initial counter plus the number of planned writes multiplied by the increment. Starting at 10 with two workers adding 5 once each gives 20 with the mutex and 15 without it. The missing 5 represents one lost update.</p>
       <p><code>acquire()</code> gives a worker the mutex before Read. If someone else owns it, the worker waits on that line. <code>release()</code> frees the mutex after Write, so a waiting worker can acquire it and read the updated counter.</p>
       <p>The CPU tracks model scheduling in JavaScript. In Single core, workers take turns on CPU 1. In Multi-core, worker T1 stays on CPU 1, T2 on CPU 2, and so on. The workers still share one counter and one mutex. Simultaneous reads without the mutex use the counter value at the start of that tick.</p>
     </details>
     <details id="how-to-use" class="panel guide">
       <summary>How to use the simulator</summary>
       <ol>
-        <li><strong>Set up the demo.</strong> Set <strong>Threads</strong> to 2 and <strong>Operations per thread</strong> to 1. Choose <strong>Single core</strong> for one shared track or <strong>Multi-core</strong> for one track per worker.</li>
+        <li><strong>Set up the demo.</strong> Set <strong>Threads</strong> to 2 and <strong>Operations per thread</strong> to 1. For the example below, leave <strong>Initial counter</strong> at 0 and <strong>Increment</strong> at 1. Choose <strong>Single core</strong> for one shared track or <strong>Multi-core</strong> for one track per worker.</li>
         <li><strong>Run the race.</strong> Choose <strong>Race condition</strong> and press <strong>Step</strong> to advance one tick at a time. The register finishes at 1 of 2 with one lost update. Select the red event in the <strong>Event conveyor</strong> to see which value was overwritten.</li>
         <li><strong>Run with the mutex.</strong> Choose <strong>Blocking lock</strong> and step through the same setup. Watch <strong>Owner</strong> and <strong>Blocked threads</strong> while the highlighted code follows each worker. Select <code>acquire()</code> or <code>release()</code> in <strong>Worker code</strong> to follow its arrow into the C++ example. The register finishes at 2 of 2.</li>
         <li><strong>Control playback.</strong> Use <strong>Start</strong> for automatic playback, <strong>Pause</strong> and <strong>Resume</strong> to stop and continue, or <strong>Reset</strong> to start over with your current settings. Use <strong>Speed</strong> and <strong>Sound effects</strong> to adjust the demo.</li>

@@ -3,10 +3,12 @@
 const byId = (id) => document.getElementById(id);
 const threadInput = byId("threads");
 const operationsInput = byId("operations");
+const initialInput = byId("initial-counter");
+const incrementInput = byId("increment");
 const speedInput = byId("speed");
 const mutexInput = byId("mutex");
 const cpuInputs = [...document.querySelectorAll('[name="cpu-mode"]')];
-const setupInputs = [threadInput, operationsInput, mutexInput, ...cpuInputs];
+const setupInputs = [threadInput, operationsInput, initialInput, incrementInput, mutexInput, ...cpuInputs];
 const demoButtons = [...document.querySelectorAll("[data-demo]")];
 const speeds = [.25, .5, .75, 1, 1.5, 2, 4];
 const tickDuration = 760;
@@ -16,7 +18,7 @@ const stackedLayout = matchMedia("(max-width: 46rem)");
 const colors = ["#3EE6C4", "#c5afff", "#FF5FD2", "#99d7ff", "#ffabbb", "#d2e899", "#d5dbff", "#ffcc9e"];
 const phases = ["READ", "INCREMENT", "WRITE"];
 const phaseColors = { READ: "#a7d9ff", INCREMENT: "#c8baff", WRITE: "#3EE6C4" };
-const symbols = { READ: "R", INCREMENT: "+1", WRITE: "W", ACQUIRE: "A", WAIT: "…", RELEASE: "U" };
+const symbols = { READ: "R", WRITE: "W", ACQUIRE: "A", WAIT: "…", RELEASE: "U" };
 const twoDigits = (number) => String(number).padStart(2, "0");
 const workerName = (thread) => `T${thread.id}`;
 
@@ -24,6 +26,8 @@ function readSettings() {
   return {
     threadCount: Number(threadInput.value),
     operations: Number(operationsInput.value),
+    initialCounter: initialInput.valueAsNumber,
+    increment: incrementInput.valueAsNumber,
     multiCore: cpuInputs.find((input) => input.checked).value === "multi",
     useMutex: mutexInput.checked
   };
@@ -32,10 +36,13 @@ function readSettings() {
 // The state below is the simulation. The factory drawing and event bubbles
 // show its results. They never choose, randomize, or correct the counter.
 function createSimulation(settings) {
-  const config = { ...settings, cores: settings.multiCore ? settings.threadCount : 1 };
+  const config = { initialCounter: 0, increment: 1, ...settings, cores: settings.multiCore ? settings.threadCount : 1 };
+  // Writes count operations. The counter measures the value those operations produce.
+  const plannedWrites = config.threadCount * config.operations;
   return {
-    config, counter: 0, tick: 0, totalWrites: 0, cursor: 0,
-    expected: config.threadCount * config.operations,
+    config, counter: config.initialCounter, tick: 0, totalWrites: 0, cursor: 0,
+    plannedWrites, lostUpdates: 0,
+    expected: config.initialCounter + plannedWrites * config.increment,
     mutexOwner: null,
     waitQueue: [],
     threads: Array.from({ length: config.threadCount }, (_, index) => ({
@@ -88,14 +95,16 @@ function advanceSimulation(state, assignments = chooseThreads(state)) {
       event.detail = `Copied ${thread.local} from the register.`;
     } else if (action === "INCREMENT") {
       const before = thread.local;
-      thread.local += 1;
+      thread.local += state.config.increment;
       thread.phase = "WRITE";
       event.after = thread.local;
-      event.detail = `Private copy ${before} → ${thread.local}.`;
+      event.detail = `Private copy ${before} → ${thread.local} (+${state.config.increment}).`;
     } else {
       event.before = state.counter;
       event.after = thread.local;
       event.stale = thread.readValue !== state.counter;
+      // A stale write loses one update, even if that update was worth more than one.
+      if (event.stale) state.lostUpdates += 1;
       state.counter = thread.local;
       state.totalWrites += 1;
       thread.completed += 1;
@@ -145,7 +154,7 @@ function release(state, thread, event) {
 }
 
 function runFinished(state) {
-  return state.totalWrites === state.expected && !state.mutexOwner;
+  return state.totalWrites === state.plannedWrites && !state.mutexOwner;
 }
 
 function element(tag, className, value = "") {
@@ -197,7 +206,8 @@ function appendEvents(events) {
     bubble.setAttribute("aria-pressed", "false");
     bubble.style.setProperty("--worker-color", colors[event.thread.id - 1]);
     bubble.style.gridRow = event.lane + 1;
-    bubble.append(element("span", "glyph", event.stale ? "!" : symbols[event.action]), element("span", "thread-token", workerName(event.thread)));
+    const symbol = event.action === "INCREMENT" ? `+${simulation.config.increment}` : symbols[event.action];
+    bubble.append(element("span", "glyph", event.stale ? "!" : symbol), element("span", "thread-token", workerName(event.thread)));
     bubble.addEventListener("click", () => {
       if (selectedBubble) selectedBubble.setAttribute("aria-pressed", "false");
       selectedBubble = bubble;
@@ -275,13 +285,12 @@ function showWrite(events) {
 }
 
 function updateMeters() {
-  const { expected, totalWrites, counter, tick, mutexOwner, config } = simulation;
-  const lost = totalWrites - counter;
+  const { expected, totalWrites, plannedWrites, lostUpdates, tick, mutexOwner, config } = simulation;
   byId("tick-label").textContent = `Tick ${twoDigits(tick)}`;
   byId("expected").textContent = twoDigits(expected);
-  byId("writes").textContent = `${twoDigits(totalWrites)} / ${twoDigits(expected)}`;
-  byId("lost").textContent = twoDigits(lost);
-  byId("loss-meter").classList.toggle("danger", lost > 0);
+  byId("writes").textContent = `${twoDigits(totalWrites)} / ${twoDigits(plannedWrites)}`;
+  byId("lost").textContent = twoDigits(lostUpdates);
+  byId("loss-meter").classList.toggle("danger", lostUpdates > 0);
   byId("gate").dataset.lock = mutexOwner ? "held" : config.useMutex ? "on" : "off";
   byId("lock-state").textContent = mutexOwner ? `${workerName(mutexOwner)} holds` : config.useMutex ? "Open" : "Off";
 }
@@ -716,9 +725,10 @@ function drawRobot(thread, point, active, showDockValue) {
   label(workerName(thread), 0, 8, "#060918", 9.2);
   if (showValue) {
     const text = String(thread.local);
-    const bubbleWidth = text.length > 1 ? 22 : 17;
-    rounded(13, -24, bubbleWidth, 15, 6, "#11132a", color);
-    label(text, 13 + bubbleWidth / 2, -16, color, 10);
+    const bubbleWidth = Math.max(17, 10 + 6 * text.length);
+    const bubbleX = Math.min(13, 33 - bubbleWidth);
+    rounded(bubbleX, -24, bubbleWidth, 15, 6, "#11132a", color);
+    label(text, bubbleX + bubbleWidth / 2, -16, color, 10);
   } else if (done) {
     dot(16, -13, 4, "#3EE6C4");
   }
@@ -1005,6 +1015,17 @@ function updateRange(input, value) {
 }
 
 function resetSimulation() {
+  // Leave the field editable while the user types a number (including a minus sign).
+  const preview = byId("counter-preview");
+  const invalid = !initialInput.validity.valid || !incrementInput.validity.valid;
+  byId("run").disabled = invalid;
+  if (invalid) {
+    byId("step").disabled = true;
+    preview.textContent = !initialInput.validity.valid
+      ? "Enter a whole number from -99999 to 99999 for the initial counter."
+      : "Enter a whole number from 1 to 9999 for the increment.";
+    return;
+  }
   stopFrames();
   stopSounds();
   clearTimeout(warningTimer);
@@ -1015,12 +1036,16 @@ function resetSimulation() {
   floor.classList.remove("shake");
   register.classList.remove("flash", "danger");
   warning.hidden = true;
-  const digit = element("span", "digit", "00");
+  const digit = element("span", "digit", twoDigits(simulation.counter));
   digit.id = "counter";
   glass.replaceChildren(digit);
   byId("register-note").textContent = "Waiting for a write";
   byId("result").textContent = "";
   const { config } = simulation;
+  preview.textContent = `${config.initialCounter} + ${simulation.plannedWrites} × ${config.increment} = ${simulation.expected}`;
+  byId("increment-code").textContent = `local = local + ${config.increment}`;
+  byId("increment-glyph").textContent = `+${config.increment}`;
+  glass.classList.toggle("compact", Math.max(String(config.initialCounter).length, String(simulation.expected).length) > 4);
   // In Multi-core the lanes replace the dispatch dock. Each extra CPU adds
   // one lane's height while the shared register stays in the same position.
   const heightAdjustment = config.multiCore ? (config.cores - 3) * laneSpacing : 0;
